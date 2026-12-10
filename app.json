@@ -16,7 +16,8 @@
     "plugins": [
       "./plugins/withoutPushEntitlement",
       "expo-notifications",
-      "expo-asset"
+      "expo-asset",
+      "expo-sqlite"
     ]
   }
 }
