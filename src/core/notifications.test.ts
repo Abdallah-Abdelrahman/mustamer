@@ -111,6 +111,16 @@ describe('snooze chain', () => {
     ]);
   });
 
+  test('a snoozed prayer plays the task sound; the adhan is only at the prayer time [D75]', () => {
+    const snoozed = planNotifications(
+      input([plan(today, [item(today, '11:50', { activityId: 'prayer-dhuhr', snoozeCount: 1, snoozedAt: at(today, '11:50') })])], at(today, '11:51')),
+    ).filter((w) => w.id.startsWith(`${today}:11:50`));
+    expect(snoozed.map((w) => [w.kind, w.soundId])).toEqual([
+      ['snooze', 'S1'],
+      ['nudge', 'S1'],
+    ]);
+  });
+
   test('the third snoozed alert has no Snooze button', () => {
     expect(chain(2).every((w) => w.category === 'task')).toBe(true);
     expect(chain(3).map((w) => w.category)).toEqual(['task-final', 'task-final']);
