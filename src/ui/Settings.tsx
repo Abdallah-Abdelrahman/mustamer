@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Alert, ScrollView, Text, View } from 'react-native';
 import { exportBackup, pickBackup, restoreBackup } from '../adapters/backup';
+import { refresh } from '../adapters/refresh';
 import { systemClock } from '../adapters/systemClock';
 import { describeBackup } from '../core/backup';
 import { addDays, localDate } from '../core/calendar';
@@ -21,6 +22,7 @@ export default function Settings({ onClose, onRestored }: { onClose: () => void;
     const next = { ...st, ...patch };
     repo.saveSettings(next);
     setSt(next);
+    refresh(repo); // times, sounds and prayer times change the alerts
   };
   const sounds = [...BUILTIN_SOUNDS, ...repo.sounds()];
   const today = localDate(new Date(), systemClock.timeZone);

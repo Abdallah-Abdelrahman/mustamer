@@ -16,6 +16,12 @@ public class ActionQueueAppDelegate: ExpoAppDelegateSubscriber {
       UNNotificationCategory(identifier: "task", actions: [start, snooze, skip], intentIdentifiers: []),
       // after the 3rd snooze there is no Snooze button
       UNNotificationCategory(identifier: "task-final", actions: [start, skip], intentIdentifiers: []),
+      // a tap opens the Reflect flow; "Later" pushes tonight's reminder 30 min [D10]
+      UNNotificationCategory(
+        identifier: "reflect",
+        actions: [UNNotificationAction(identifier: "later", title: "Later (30 min)", options: [], icon: UNNotificationActionIcon(systemImageName: "clock"))],
+        intentIdentifiers: []
+      ),
     ])
     NotificationCenterManager.shared.addDelegate(TaskActionHandler.shared)
     return true
@@ -23,18 +29,20 @@ public class ActionQueueAppDelegate: ExpoAppDelegateSubscriber {
 }
 
 // Notification IDs are `{planItemId}:{kind}:{n}`; n counts the snoozes so far (spec module 4).
+// Plan item IDs contain ':' themselves (`{date}:{entryId}`), so the ID is read from the end.
 final class TaskActionHandler: NotificationDelegate {
   static let shared = TaskActionHandler()
   static let maxSnoozes = 3
   static let snoozeSeconds: TimeInterval = 10 * 60
+  static let laterSeconds: TimeInterval = 30 * 60
 
   func didReceive(_ response: UNNotificationResponse, completionHandler: @escaping () -> Void) -> Bool {
     let action = response.actionIdentifier
-    guard ["start", "snooze", "skip"].contains(action) else { return false }
+    guard ["start", "snooze", "skip", "later"].contains(action) else { return false }
     let request = response.notification.request
-    let parts = request.identifier.split(separator: ":", omittingEmptySubsequences: false)
-    guard parts.count == 3, let n = Int(parts[2]) else { return false }
-    let item = String(parts[0])
+    let parts = request.identifier.components(separatedBy: ":")
+    guard parts.count >= 3, let n = Int(parts[parts.count - 1]) else { return false }
+    let item = parts.dropLast(2).joined(separator: ":")
 
     ActionQueueFile.append(["id": request.identifier, "action": action, "at": Date().timeIntervalSince1970 * 1000])
 
@@ -45,6 +53,13 @@ final class TaskActionHandler: NotificationDelegate {
       let done = DispatchGroup()
       done.enter()
       let center = UNUserNotificationCenter.current()
+      if action == "later" {
+        // Same ID, 30 min from now; the app sets tonight's Reflect time from the queue on next open.
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: Self.laterSeconds, repeats: false)
+        center.add(UNNotificationRequest(identifier: request.identifier, content: request.content, trigger: trigger)) { _ in done.leave() }
+        _ = done.wait(timeout: .now() + 20)
+        return
+      }
       center.getPendingNotificationRequests { pending in
         // Any tap ends the current chain: cancel the pending nudge and snoozed alert.
         let followUps = pending.filter { $0.identifier.hasPrefix("\(item):nudge:") || $0.identifier.hasPrefix("\(item):snooze:") }

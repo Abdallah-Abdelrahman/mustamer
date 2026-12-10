@@ -2,9 +2,13 @@ import * as Notifications from 'expo-notifications';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
 import { Alert, AppState, Button, Modal, Pressable, ScrollView, StyleSheet, Text } from 'react-native';
-import { actionQueue } from '../adapters/actionQueue';
+import { refresh } from '../adapters/refresh';
 import { importSound, previewSound } from '../adapters/sounds';
+import { systemClock } from '../adapters/systemClock';
 import type { QueuedAction } from '../core/actionQueue';
+import { localDate } from '../core/calendar';
+import { addTask, syncTemplate } from '../core/plan';
+import { prayerTimes } from '../core/prayer';
 import type { Sound } from '../core/repository';
 import { BUILTIN_SOUNDS, IMPORT_NOTE } from '../core/sounds';
 import { repo } from './db';
@@ -31,15 +35,26 @@ async function scheduleTestTask(sound: Sound) {
   await Notifications.scheduleNotificationAsync({ identifier: `${item}:nudge:0`, content: nudge, trigger: after(660) });
 }
 
-// Test screen for T1 and T13, replaced by Today (T16). Shows the tap queue without acking: nothing saves it yet.
-function TestScreen({ onSettings }: { onSettings: () => void }) {
-  const [taps, setTaps] = useState<QueuedAction[]>(() => actionQueue.read());
+// T12 test: a real one-off task in today's plan, starting in 6 min, so the heads-up, alert and nudge all come.
+async function addTestTask() {
+  const now = new Date();
+  const timeZone = systemClock.timeZone;
+  const date = localDate(now, timeZone);
+  const st = repo.settings()!;
+  const ctx = { date, lib: repo.library()!, prayers: prayerTimes(date, st.coordinates, st.prayerMethod), timeZone };
+  const start = new Date(now.getTime() + 6 * 60_000);
+  const plan = addTask(repo.plan(date) ?? syncTemplate(undefined, ctx), ctx, { title: `Test ${start.toTimeString().slice(0, 5)}`, start, end: new Date(start.getTime() + 30 * 60_000) });
+  if (typeof plan === 'string') return Alert.alert(plan);
+  repo.savePlan(plan);
+  await refresh(repo);
+}
+
+// Test screen for T1, T12 and T13, replaced by Today (T16). `taps` are the notification taps refresh applied.
+function TestScreen({ onSettings, taps, version }: { onSettings: () => void; taps: QueuedAction[]; version: number }) {
   const [sounds, setSounds] = useState<Sound[]>(() => [...BUILTIN_SOUNDS, ...repo.sounds()]);
   const [chosen, setChosen] = useState<Sound>(BUILTIN_SOUNDS[0]);
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', (state) => state === 'active' && setTaps(actionQueue.read()));
-    return () => sub.remove();
-  }, []);
+  const [, rerender] = useState(0);
+  const today = repo.plan(localDate(new Date(), systemClock.timeZone));
 
   const onImport = async () => {
     try {
@@ -75,14 +90,16 @@ function TestScreen({ onSettings }: { onSettings: () => void }) {
       <Button title="Import a sound from Files" onPress={onImport} />
       <Text style={styles.note}>{IMPORT_NOTE}</Text>
       <Button title={`Schedule test task with ${chosen.name} (alert in 1 min)`} onPress={() => scheduleTestTask(chosen)} />
-      <Text style={styles.heading}>Recorded taps</Text>
-      <Button
-        title="Clear recorded taps"
-        onPress={() => {
-          actionQueue.ack(taps.length);
-          setTaps(actionQueue.read());
-        }}
-      />
+      <Text style={styles.heading}>Today&apos;s plan (refresh #{version})</Text>
+      <Button title="Add a real test task (starts in 6 min)" onPress={() => addTestTask().then(() => rerender((n) => n + 1))} />
+      {today?.items.map((i) => (
+        <Text key={i.id}>
+          {i.plannedStart?.toTimeString().slice(0, 5) ?? '--:--'} {i.title} · {i.outcome}
+          {i.actualStart ? ' · started ' + i.actualStart.toTimeString().slice(0, 5) : ''}
+          {i.snoozeCount ? ` · snoozed ${i.snoozeCount}` : ''}
+        </Text>
+      ))}
+      <Text style={styles.heading}>Taps applied since open</Text>
       {taps.length === 0 && <Text>No taps recorded yet.</Text>}
       {[...taps].reverse().map((t) => (
         <Text key={`${t.id}-${t.at}`}>
@@ -99,10 +116,32 @@ export default function App() {
   const [ready, setReady] = useState(() => !!repo.settings());
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [generation, setGeneration] = useState(0);
-  if (!ready) return <FirstRun onDone={() => setReady(true)} />;
+  const [taps, setTaps] = useState<QueuedAction[]>([]);
+  const [version, setVersion] = useState(0);
+  // The notification refresh on every open [spec module 4]; it also applies the queued taps.
+  const sync = () =>
+    refresh(repo).then((applied) => {
+      setTaps((t) => [...t, ...applied]);
+      setVersion((v) => v + 1);
+    });
+  useEffect(() => {
+    sync();
+    const sub = AppState.addEventListener('change', (state) => state === 'active' && sync());
+    return () => sub.remove();
+  }, []);
+
+  if (!ready)
+    return (
+      <FirstRun
+        onDone={() => {
+          setReady(true);
+          sync();
+        }}
+      />
+    );
   return (
     <>
-      <TestScreen key={generation} onSettings={() => setSettingsOpen(true)} />
+      <TestScreen key={generation} onSettings={() => setSettingsOpen(true)} taps={taps} version={version} />
       <Modal visible={settingsOpen} animationType="slide" onRequestClose={() => setSettingsOpen(false)}>
         <Settings
           onClose={() => setSettingsOpen(false)}
@@ -110,6 +149,7 @@ export default function App() {
             setSettingsOpen(false);
             setGeneration((g) => g + 1);
             setReady(!!repo.settings());
+            sync();
             Alert.alert('Backup restored');
           }}
         />
