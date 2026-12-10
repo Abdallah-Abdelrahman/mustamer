@@ -8,9 +8,7 @@ import type { Sound } from '../core/repository';
 export async function syncNotifications(wanted: WantedNotification[], sounds: Sound[]) {
   const pending = await Notifications.getAllScheduledNotificationsAsync();
   const wantedIds = new Set(wanted.map((w) => w.id));
-  for (const r of pending)
-    // shortcut: alerts from the T1/T13 test screen (`test…`) are left alone, drop this with that screen in T16.
-    if (!wantedIds.has(r.identifier) && !r.identifier.startsWith('test')) await Notifications.cancelScheduledNotificationAsync(r.identifier);
+  for (const r of pending) if (!wantedIds.has(r.identifier)) await Notifications.cancelScheduledNotificationAsync(r.identifier);
 
   const have = new Map(pending.map((r) => [r.identifier, r.content.data?.sig]));
   for (const w of wanted) {
