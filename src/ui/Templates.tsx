@@ -1,7 +1,8 @@
+import { ChevronLeft, ChevronRight, Mosque, Play, Plus } from 'lucide-react-native';
 import { useState } from 'react';
-import { Alert, Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { refresh } from '../adapters/refresh';
-import { importSound } from '../adapters/sounds';
+import { importSound, previewSound } from '../adapters/sounds';
 import { systemClock } from '../adapters/systemClock';
 import { addDays, localDate, weekday, WEEKDAYS, type Weekday } from '../core/calendar';
 import {
@@ -22,14 +23,17 @@ import {
   type TemplateEntry,
 } from '../core/library';
 import { prayerTimes, resolveTiming, type Prayer, type Timing } from '../core/prayer';
+import type { Sound } from '../core/repository';
 import { BUILTIN_SOUNDS, IMPORT_NOTE } from '../core/sounds';
 import { repo } from './db';
-import { Btn, Chip, DayChoice, hhmm, SoundChoice, TimeField } from './fields';
+import { DAY_NAMES, groupOnScreen, hhmm } from './fields';
+import { Btn, Chip, confirm, ErrorText, Group, Header, Kicker, nextFreeSlot, Row, Segmented, Sheet, SlotPicker } from './kit';
 import { C, s } from './theme';
 
 const DAY: Record<Weekday, string> = { sat: 'Sat', sun: 'Sun', mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri' };
-const DAY_FULL: Record<Weekday, string> = { sat: 'Saturday', sun: 'Sunday', mon: 'Monday', tue: 'Tuesday', wed: 'Wednesday', thu: 'Thursday', fri: 'Friday' };
-const soundName = (id: string) => [...BUILTIN_SOUNDS, ...repo.sounds()].find((x) => x.id === id)?.name ?? 'sound';
+const SHORT = WEEKDAYS.map((d) => DAY[d]);
+const allSounds = () => [...BUILTIN_SOUNDS, ...repo.sounds()];
+const soundName = (id: string) => allSounds().find((x) => x.id === id)?.name ?? 'sound';
 const PRAYERS: [Prayer, string][] = [
   ['fajr', 'Fajr'],
   ['dhuhr', 'Dhuhr'],
@@ -49,27 +53,24 @@ function checkFor(day: Weekday): EntryCheck {
 const timingText = (t: Timing) => {
   if (typeof t === 'string') return t;
   const name = PRAYERS.find(([p]) => p === t.prayer)?.[1] ?? t.prayer;
-  return t.offsetMin === 0 ? `at ${name}` : `${Math.abs(t.offsetMin)} min ${t.offsetMin > 0 ? 'after' : 'before'} ${name}`;
+  return t.offsetMin === 0 ? name : `${name} ${t.offsetMin > 0 ? '+' : '-'}${Math.abs(t.offsetMin)}`;
 };
 
-// Templates tab [S9-S16, S86]: weekday templates built from one activity library.
+type Save = (r: Library | string) => string | undefined;
+
+// F37 TP-1: weekday templates built from one activity library [S9-S16, S86].
 export default function Templates({ onSettings }: { onSettings: () => void }) {
   const [lib, setLib] = useState<Library>(() => repo.library()!);
   const [day, setDay] = useState<Weekday>(() => weekday(localDate(new Date(), systemClock.timeZone)));
-  const [activity, setActivity] = useState<Activity | 'new'>();
   const [entry, setEntry] = useState<TemplateEntry | 'new'>();
-  const [copyTo, setCopyTo] = useState<Weekday[]>([]);
+  const [copying, setCopying] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
-  // Every change saves and refreshes plans and alerts [spec module 4].
-  const save = (r: Library | string) => {
-    if (typeof r === 'string') {
-      Alert.alert(r);
-      return false;
-    }
+  // Every change saves and refreshes plans and alerts [spec module 4]; a refused change returns its message.
+  const save: Save = (r) => {
+    if (typeof r === 'string') return r;
     repo.saveLibrary(r);
     setLib(r);
     refresh(repo);
-    return true;
   };
 
   const check = checkFor(day);
@@ -80,318 +81,412 @@ export default function Templates({ onSettings }: { onSettings: () => void }) {
   const nameOf = (id: string) => lib.activities.find((a) => a.id === id)?.name ?? '?';
 
   return (
-    <ScrollView contentContainerStyle={s.screen} keyboardShouldPersistTaps="handled">
-      <View style={[s.row, { justifyContent: 'space-between' }]}>
-        <View>
-          <Text style={s.kicker}>Routine</Text>
-          <Text style={s.h1}>Templates</Text>
-        </View>
-        <Pressable accessibilityRole="button" accessibilityLabel="Settings" onPress={onSettings} style={{ backgroundColor: C.card, borderRadius: 20, padding: 10 }}>
-          <Text style={{ color: C.text, fontSize: 18 }}>⚙</Text>
-        </Pressable>
-      </View>
-
-      <DayChoice
-        value={day}
-        onChange={(d) => {
-          setDay(d);
-          setCopyTo([]);
-        }}
-      />
-      <PrayersBlock lib={lib} save={save} />
-      <Text style={s.kicker}>{DAY_FULL[day]}</Text>
-      {entries.map(({ e, at }) => (
-        <Pressable key={e.id} accessibilityRole="button" onPress={() => setEntry(e)} style={s.card}>
-          <Text style={s.text}>{nameOf(e.activityId)}</Text>
-          <Text style={s.note}>
-            {timingText(e.timing)}
-            {typeof e.timing === 'string' ? '' : ` (${hhmm(at)} this ${DAY[day]})`} · {entryDuration(lib, e)} min{e.durationMin ? ' (this day)' : ''}
-          </Text>
-        </Pressable>
-      ))}
-      {entries.length === 0 && <Text style={s.note}>Nothing on {DAY[day]} yet.</Text>}
-      <Btn title={`+ Add to ${DAY[day]}`} onPress={() => setEntry('new')} />
-
-      {entries.length > 0 && (
-        // Copy this day over other days [S15, D11].
-        <View style={s.card}>
-          <Text style={s.text}>Copy {DAY[day]} to</Text>
-          <View style={s.row}>
-            {WEEKDAYS.filter((d) => d !== day).map((d) => (
-              <Chip key={d} label={DAY[d]} on={copyTo.includes(d)} onPress={() => setCopyTo(copyTo.includes(d) ? copyTo.filter((x) => x !== d) : [...copyTo, d])} />
-            ))}
-          </View>
-          {copyTo.length > 0 && (
-            <Btn
-              title={`Copy (replaces ${copyTo.map((d) => DAY[d]).join(', ')})`}
-              onPress={() => {
-                save(copyDay(lib, day, copyTo));
-                setCopyTo([]);
-              }}
-            />
-          )}
-        </View>
-      )}
-
-      {/* F37: the library is one row here and opens its own screen (F41). */}
-      <Pressable accessibilityRole="button" onPress={() => setLibraryOpen(true)} style={[s.card, s.row, { justifyContent: 'space-between' }]}>
-        <Text style={s.text}>Activity library</Text>
-        <Text style={s.note}>{liveActivities(lib).length}</Text>
-      </Pressable>
-
-      <Modal visible={libraryOpen} animationType="slide" onRequestClose={() => setLibraryOpen(false)}>
-        {/* F41: the Prayers block is one item, then your activities with length and sound [D71]. */}
-        <ScrollView contentContainerStyle={s.screen}>
-          <Text style={s.kicker}>Templates</Text>
-          <Text style={s.h1}>Library</Text>
-          <PrayersBlock lib={lib} save={save} />
-          <Text style={s.kicker}>Activities</Text>
-          {liveActivities(lib).map((a) => (
-            <Pressable key={a.id} accessibilityRole="button" onPress={() => setActivity(a)} style={s.card}>
-              <Text style={s.text}>{a.name}</Text>
-              <Text style={s.note}>
-                {a.defaultDurationMin}m · {soundName(a.soundId)}
-              </Text>
-            </Pressable>
+    <ScrollView style={{ backgroundColor: C.bg }} contentContainerStyle={s.screen} keyboardShouldPersistTaps="handled">
+      <Header kicker="Routine" title="Templates" onSettings={onSettings} />
+      <Segmented options={SHORT} value={DAY[day]} onChange={(d) => setDay(WEEKDAYS[SHORT.indexOf(d)])} />
+      <PrayersCard lib={lib} save={save} />
+      <Kicker>{DAY_NAMES[day]}</Kicker>
+      {entries.length > 0 ? (
+        <Group style={groupOnScreen}>
+          {entries.map(({ e }) => (
+            <Row key={e.id} label={nameOf(e.activityId)} value={`${timingText(e.timing)} · ${entryDuration(lib, e)}m`} onPress={() => setEntry(e)} />
           ))}
-          <Btn title="+ New activity" onPress={() => setActivity('new')} />
-          <Btn title="Close" onPress={() => setLibraryOpen(false)} />
-        </ScrollView>
-        <Modal visible={!!activity} animationType="slide" onRequestClose={() => setActivity(undefined)}>
-          {activity && <ActivityEditor lib={lib} activity={activity === 'new' ? undefined : activity} save={save} close={() => setActivity(undefined)} />}
-        </Modal>
-      </Modal>
-      <Modal visible={!!entry} animationType="slide" onRequestClose={() => setEntry(undefined)}>
-        {entry && <EntryEditor lib={lib} day={day} entry={entry === 'new' ? undefined : entry} save={save} close={() => setEntry(undefined)} />}
+        </Group>
+      ) : (
+        <Text style={s.caption}>Nothing on {DAY_NAMES[day]} yet.</Text>
+      )}
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        <Btn title={`+ Add to ${DAY[day]}`} onPress={() => setEntry('new')} style={{ flex: 1, backgroundColor: C.s1 }} />
+        {entries.length > 0 && <Btn title={`Copy ${DAY_NAMES[day]}`} onPress={() => setCopying(true)} style={{ flex: 1, backgroundColor: C.s1 }} />}
+      </View>
+      <Group style={groupOnScreen}>
+        <Row label="Activity library" value={String(liveActivities(lib).length)} onPress={() => setLibraryOpen(true)} />
+      </Group>
+
+      {copying && <CopySheet lib={lib} day={day} save={save} close={() => setCopying(false)} />}
+      {entry && (
+        <EntrySheet
+          lib={lib}
+          day={day}
+          entry={entry === 'new' ? undefined : entry}
+          taken={entries.filter(({ e }) => e !== entry).map(({ e, at }) => [hhmm(at), hhmm(new Date(+at + entryDuration(lib, e) * 60_000))])}
+          save={save}
+          close={() => setEntry(undefined)}
+        />
+      )}
+      <Modal visible={libraryOpen} animationType="slide" onRequestClose={() => setLibraryOpen(false)}>
+        <LibraryScreen lib={lib} save={save} close={() => setLibraryOpen(false)} />
       </Modal>
     </ScrollView>
   );
 }
 
-type Save = (r: Library | string) => boolean;
+// F38 TP-2: pick days; the button names what gets replaced (copy replaces) [S15, D11].
+function CopySheet({ lib, day, save, close }: { lib: Library; day: Weekday; save: Save; close: () => void }) {
+  const [to, setTo] = useState<Weekday[]>([]);
+  const names = to.map((d) => DAY_NAMES[d]);
+  return (
+    <Sheet title={`Copy ${DAY_NAMES[day]} to`} onCancel={close}>
+      <View style={s.row}>
+        {WEEKDAYS.filter((d) => d !== day).map((d) => (
+          <Chip key={d} label={DAY[d]} on={to.includes(d)} onPress={() => setTo(to.includes(d) ? to.filter((x) => x !== d) : [...to, d])} />
+        ))}
+      </View>
+      {to.length > 0 && (
+        <>
+          <Text style={[s.body, { color: C.muted }]}>
+            {names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0]} will be replaced.
+          </Text>
+          <Btn
+            kind="primary"
+            title={`Copy (replaces ${to.map((d) => DAY[d]).join(', ')})`}
+            onPress={() => {
+              save(copyDay(lib, day, to));
+              close();
+            }}
+          />
+        </>
+      )}
+    </Sheet>
+  );
+}
 
-// F37 / F41: the pinned Prayers block card. It opens the block sheet (F44); it has no delete [D71].
-function PrayersBlock({ lib, save }: { lib: Library; save: Save }) {
+// F41 TP-4: the Prayers block is one item, then your activities with length and sound [D71].
+function LibraryScreen({ lib, save, close }: { lib: Library; save: Save; close: () => void }) {
+  const [activity, setActivity] = useState<Activity | 'new'>();
+  return (
+    <ScrollView style={{ backgroundColor: C.bg }} contentContainerStyle={s.screen}>
+      <View style={[s.row, { justifyContent: 'space-between', alignItems: 'flex-end' }]}>
+        <View>
+          <Pressable accessibilityRole="button" accessibilityLabel="Back to Templates" onPress={close} style={[s.row, { gap: 2 }]}>
+            <ChevronLeft size={14} color={C.muted} />
+            <Kicker>Templates</Kicker>
+          </Pressable>
+          <Text style={s.title}>Library</Text>
+        </View>
+        <Pressable accessibilityRole="button" accessibilityLabel="New activity" onPress={() => setActivity('new')} style={{ backgroundColor: C.s1, borderRadius: 999, padding: 9 }}>
+          <Plus size={18} color={C.muted} />
+        </Pressable>
+      </View>
+      <PrayersCard lib={lib} save={save} />
+      <Kicker>Activities</Kicker>
+      <Group style={groupOnScreen}>
+        {liveActivities(lib).map((a) => (
+          <Row key={a.id} label={a.name} value={`${a.defaultDurationMin}m · ${soundName(a.soundId)}`} onPress={() => setActivity(a)} />
+        ))}
+      </Group>
+      {activity && <ActivitySheet lib={lib} activity={activity === 'new' ? undefined : activity} save={save} close={() => setActivity(undefined)} />}
+    </ScrollView>
+  );
+}
+
+// F5, F37, F41: the pinned Prayers block card. It opens the block sheet (F44); it has no delete [D71].
+export function PrayersCard({ lib, save }: { lib: Library; save?: Save }) {
   const [open, setOpen] = useState(false);
   const sound = lib.activities.find((a) => a.prayer)?.soundId ?? '';
   return (
     <>
-      <Pressable accessibilityRole="button" onPress={() => setOpen(true)} style={[s.card, { borderLeftWidth: 3, borderLeftColor: C.purple }]}>
-        <Text style={[s.text, { fontWeight: '700' }]}>Prayers</Text>
-        <Text style={s.note}>5 at their times · {soundName(sound)} · every day</Text>
+      <Pressable
+        accessibilityRole={save ? 'button' : undefined}
+        disabled={!save}
+        onPress={() => setOpen(true)}
+        style={[s.card, { borderLeftWidth: 3, borderLeftColor: C.purple, flexDirection: 'row', alignItems: 'center' }]}
+      >
+        <View style={{ flex: 1, gap: 2 }}>
+          <View style={[s.row, { gap: 6 }]}>
+            <Mosque size={16} color={C.text} />
+            <Text style={[s.headline, { fontSize: 15 }]}>Prayers</Text>
+          </View>
+          <Text style={s.caption}>5 at their times · {soundName(sound)} · every day</Text>
+        </View>
+        {save && <ChevronRight size={16} color={C.faint} />}
       </Pressable>
-      <Modal visible={open} animationType="slide" onRequestClose={() => setOpen(false)}>
-        {open && <PrayersSheet lib={lib} save={save} close={() => setOpen(false)} />}
-      </Modal>
+      {open && save && <PrayersSheet lib={lib} save={save} close={() => setOpen(false)} />}
     </>
   );
 }
 
-// F44: length per prayer, Jumu'ah on Fridays, one alert sound for all five. The adhan plays at the prayer
+// Minutes typed into a small sheet (lengths and prayer offsets), with an optional before/after switch.
+function MinutesSheet({ title, value, after, onDone, onCancel }: { title: string; value: string; after?: boolean; onDone: (m: number, after: boolean) => void; onCancel: () => void }) {
+  const [v, setV] = useState(value);
+  const [a, setA] = useState(after ?? true);
+  const [error, setError] = useState('');
+  return (
+    <Sheet
+      title={title}
+      onCancel={onCancel}
+      action={{
+        label: 'Done',
+        onPress: () => (/^\d+$/.test(v) ? onDone(Number(v), a) : setError('Minutes must be a whole number.')),
+      }}
+    >
+      <TextInput style={s.input} value={v} onChangeText={setV} keyboardType="number-pad" autoFocus placeholder="Minutes" placeholderTextColor={C.muted} accessibilityLabel="Minutes" />
+      <ErrorText>{error}</ErrorText>
+      {after !== undefined && <Segmented options={['before', 'after'] as const} value={a ? 'after' : 'before'} onChange={(x) => setA(x === 'after')} />}
+    </Sheet>
+  );
+}
+
+// Sound list with play buttons; tap to hear and choose; imported sounds say so [S6, S66, D46].
+function SoundList({ value, sounds, onPick }: { value: string; sounds: Sound[]; onPick: (id: string) => void }) {
+  return (
+    <Group>
+      {sounds.map((x) => (
+        <Row
+          key={x.id}
+          icon={Play}
+          label={x.name}
+          value={x.kind === 'imported' ? 'imported' : undefined}
+          check={x.id === value}
+          onPress={() => {
+            onPick(x.id);
+            previewSound(x);
+          }}
+        />
+      ))}
+    </Group>
+  );
+}
+
+const importInto = (setSounds: (s: Sound[]) => void, pick: (id: string) => void, setError: (e: string) => void) =>
+  importSound(repo)
+    .then((snd) => {
+      if (!snd) return;
+      setSounds(allSounds());
+      pick(snd.id);
+    })
+    .catch((e) => setError(String(e?.message ?? e)));
+
+// F44 TP-7: length per prayer, Jumu'ah on Fridays, one alert sound for all five. The adhan plays at the prayer
 // time with no heads-up; the nudge 10 min later uses the default task sound [D73-D76].
 function PrayersSheet({ lib, save, close }: { lib: Library; save: Save; close: () => void }) {
   const prayers = lib.activities.filter((a) => a.prayer);
-  const [minutes, setMinutes] = useState<Record<string, string>>(() => Object.fromEntries(prayers.map((a) => [a.id, String(a.defaultDurationMin)])));
+  const [minutes, setMinutes] = useState<Record<string, number>>(() => Object.fromEntries(prayers.map((a) => [a.id, a.defaultDurationMin])));
   const [sound, setSound] = useState(prayers[0]?.soundId ?? '');
-  const [sounds, setSounds] = useState(() => [...BUILTIN_SOUNDS, ...repo.sounds()]);
+  const [sounds, setSounds] = useState(allSounds);
+  const [editing, setEditing] = useState<Activity | 'sound'>();
+  const [error, setError] = useState('');
   const st = repo.settings()!;
   const times = prayerTimes(localDate(new Date(), systemClock.timeZone), st.coordinates, st.prayerMethod);
   const submit = () => {
     let next: Library | string = lib;
-    for (const a of prayers) if (typeof next !== 'string') next = updateActivity(next, a.id, { defaultDurationMin: Number(minutes[a.id]), soundId: sound });
-    if (save(next)) close();
+    for (const a of prayers) if (typeof next !== 'string') next = updateActivity(next, a.id, { defaultDurationMin: minutes[a.id], soundId: sound });
+    const err = save(next);
+    if (err) setError(err);
+    else close();
   };
 
   return (
-    <ScrollView contentContainerStyle={s.screen} keyboardShouldPersistTaps="handled">
-      <View style={[s.row, { justifyContent: 'space-between' }]}>
-        <Btn title="Cancel" onPress={close} />
-        <Text style={s.h2}>Prayers</Text>
-        <Btn title="Save" kind="primary" onPress={submit} />
-      </View>
-      <Text style={s.note}>On every day at the calculated times.</Text>
-      {prayers.map((a) => (
-        <View key={a.id} style={[s.card, s.row, { justifyContent: 'space-between', alignItems: 'center' }]}>
-          <Text style={s.text}>{a.id === JUMUAH_ID ? `${a.name} (Fri)` : a.name}</Text>
-          <View style={[s.row, { alignItems: 'center' }]}>
-            <Text style={s.note}>{a.id === JUMUAH_ID ? 'replaces Dhuhr' : hhmm(times[a.prayer!])}</Text>
-            <TextInput
-              style={[s.input, { width: 56 }]}
-              value={minutes[a.id]}
-              onChangeText={(v) => setMinutes({ ...minutes, [a.id]: v })}
-              keyboardType="number-pad"
-              accessibilityLabel={`${a.name} length in minutes`}
-            />
-            <Text style={s.note}>m</Text>
-          </View>
+    <Sheet
+      title={
+        <View style={[s.row, { gap: 6 }]}>
+          <Mosque size={16} color={C.text} />
+          <Text style={[s.headline, { fontSize: 15 }]}>Prayers</Text>
         </View>
-      ))}
-      <Text style={s.text}>Alert sound (tap to hear)</Text>
-      <SoundChoice value={sound} sounds={sounds} onChange={setSound} />
-      {/* An imported clip can replace the adhan [D46, D74]. */}
-      <Btn
-        title="Import a sound from Files"
-        onPress={() =>
-          importSound(repo)
-            .then((snd) => {
-              if (!snd) return;
-              setSounds([...BUILTIN_SOUNDS, ...repo.sounds()]);
-              setSound(snd.id);
-            })
-            .catch((e) => Alert.alert(String(e?.message ?? e)))
-        }
-      />
-      <View style={[s.card, s.row, { justifyContent: 'space-between' }]}>
-        <Text style={s.text}>Nudge if not started</Text>
-        <Text style={s.note}>{soundName(st.defaultSounds.task)}</Text>
-      </View>
-    </ScrollView>
+      }
+      onCancel={close}
+      action={{ label: 'Save', onPress: submit }}
+    >
+      <Text style={[s.body, { color: C.muted }]}>On every day at the calculated times.</Text>
+      <Group>
+        {prayers.map((a) => (
+          <Row
+            key={a.id}
+            label={a.id === JUMUAH_ID ? `${a.name} (Fri)` : a.name}
+            value={`${a.id === JUMUAH_ID ? 'replaces Dhuhr' : hhmm(times[a.prayer!])} · ${minutes[a.id]}m`}
+            onPress={() => setEditing(a)}
+          />
+        ))}
+      </Group>
+      <ErrorText>{error}</ErrorText>
+      <Group>
+        <Row label="Alert sound" value={soundName(sound)} valueColor={C.gold} onPress={() => setEditing('sound')} />
+        <Row label="Nudge if not started" value={soundName(st.defaultSounds.task)} />
+      </Group>
+      {editing && editing !== 'sound' && (
+        <MinutesSheet
+          title={editing.name}
+          value={String(minutes[editing.id])}
+          onCancel={() => setEditing(undefined)}
+          onDone={(m) => {
+            setMinutes({ ...minutes, [editing.id]: m });
+            setEditing(undefined);
+          }}
+        />
+      )}
+      {editing === 'sound' && (
+        <Sheet title="Alert sound" onCancel={() => setEditing(undefined)} action={{ label: 'Done', onPress: () => setEditing(undefined) }}>
+          <SoundList value={sound} sounds={sounds} onPick={setSound} />
+          {/* An imported clip can replace the adhan [D46, D74]. */}
+          <Btn title="Import from Files" onPress={() => importInto(setSounds, setSound, setError)} />
+          <ErrorText>{error}</ErrorText>
+        </Sheet>
+      )}
+    </Sheet>
   );
 }
 
-// Name, duration and sound live on the activity, so one edit reaches every weekday [S9, S10, D45].
-function ActivityEditor({ lib, activity, save, close }: { lib: Library; activity?: Activity; save: Save; close: () => void }) {
+// F42 TP-5, F43 TP-6: name, length and sound live on the activity, so one edit reaches every weekday [S9, S10, D45].
+function ActivitySheet({ lib, activity, save, close }: { lib: Library; activity?: Activity; save: Save; close: () => void }) {
   const [name, setName] = useState(activity?.name ?? '');
   const [minutes, setMinutes] = useState(String(activity?.defaultDurationMin ?? 30));
   const [sound, setSound] = useState(activity?.soundId ?? repo.settings()!.defaultSounds.task);
-  const [sounds, setSounds] = useState(() => [...BUILTIN_SOUNDS, ...repo.sounds()]);
+  const [sounds, setSounds] = useState(allSounds);
+  const [error, setError] = useState('');
   const fields = { name, defaultDurationMin: Number(minutes), soundId: sound };
+  const submit = () => {
+    let r: Library | string;
+    if (activity) r = updateActivity(lib, activity.id, fields);
+    else {
+      const added = addActivity(lib, fields);
+      r = typeof added === 'string' ? added : added.lib;
+    }
+    const err = save(r);
+    if (err) setError(err);
+    else close();
+  };
 
   return (
-    <ScrollView contentContainerStyle={s.screen} keyboardShouldPersistTaps="handled">
-      <Text style={s.h1}>{activity ? 'Edit activity' : 'New activity'}</Text>
+    <Sheet title={activity ? activity.name : 'New activity'} onCancel={close} action={{ label: 'Save', onPress: submit }}>
       <TextInput style={s.input} value={name} onChangeText={setName} placeholder="Name, like Gym" placeholderTextColor={C.muted} accessibilityLabel="Activity name" />
-      <TextInput
-        style={s.input}
-        value={minutes}
-        onChangeText={setMinutes}
-        keyboardType="number-pad"
-        placeholder="Minutes"
-        placeholderTextColor={C.muted}
-        accessibilityLabel="Default duration in minutes"
-      />
-      <Text style={s.note}>Sound (tap to hear)</Text>
-      <SoundChoice value={sound} sounds={sounds} onChange={setSound} />
+      <View style={[s.input, { flexDirection: 'row', alignItems: 'center', paddingVertical: 0 }]}>
+        <TextInput style={{ color: C.text, fontSize: 13.5, paddingVertical: 12, minWidth: 24 }} value={minutes} onChangeText={setMinutes} keyboardType="number-pad" accessibilityLabel="Default length in minutes" />
+        <Text style={s.body}> min</Text>
+      </View>
+      <ErrorText>{error}</ErrorText>
+      <Kicker>Sound</Kicker>
+      <SoundList value={sound} sounds={sounds} onPick={setSound} />
       {/* Any audio from Files [S66, S67, D46]. */}
-      <Btn
-        title="Import a sound from Files"
-        onPress={() =>
-          importSound(repo)
-            .then((snd) => {
-              if (!snd) return;
-              setSounds([...BUILTIN_SOUNDS, ...repo.sounds()]);
-              setSound(snd.id);
-            })
-            .catch((e) => Alert.alert(String(e?.message ?? e)))
-        }
-      />
-      <Text style={s.note}>{IMPORT_NOTE}</Text>
-      <Btn
-        title="Save"
-        kind="primary"
-        onPress={() => {
-          if (activity) return save(updateActivity(lib, activity.id, fields)) && close();
-          const r = addActivity(lib, fields);
-          if (save(typeof r === 'string' ? r : r.lib)) close();
-        }}
-      />
+      <Btn title="Import from Files" onPress={() => importInto(setSounds, setSound, setError)} />
+      <Text style={s.caption}>{IMPORT_NOTE}</Text>
       {activity && (
         // Shows where it's used; past days keep it under its old name [S86, D62].
         <Btn
+          kind="text"
           title="Delete activity"
-          kind="danger"
+          style={{ alignSelf: 'center' }}
           onPress={() => {
             const days = usedOn(lib, activity.id).map((d) => DAY[d]);
-            Alert.alert(
+            confirm(
               `Delete ${activity.name}?`,
-              `${days.length ? `Used on ${days.join(', ')}. ` : ''}It leaves those templates and future plans. Past days keep it.`,
-              [
-                { text: 'Cancel', style: 'cancel' },
-                { text: 'Delete', style: 'destructive', onPress: () => save(deleteActivity(lib, activity.id, new Date())) && close() },
-              ],
+              `${days.length ? `Used on ${days.join(', ')}. It's removed from those days and from upcoming plans. ` : ''}Past days keep it.`,
+              'Delete',
+              () => {
+                save(deleteActivity(lib, activity.id, new Date()));
+                close();
+              },
             );
           }}
         />
       )}
-      <Btn title="Cancel" onPress={close} />
-    </ScrollView>
+    </Sheet>
   );
 }
 
-// A fixed time or relative to a prayer, with an optional duration for this weekday only [S11-S14, D11, D12, D45].
-function EntryEditor({ lib, day, entry, save, close }: { lib: Library; day: Weekday; entry?: TemplateEntry; save: Save; close: () => void }) {
+// F39 TP-3, F40 TP-3b: an activity, then a fixed time (the D79 picker) or minutes before/after a prayer,
+// with an optional length for this weekday only [S11-S14, D11, D12, D45].
+function EntrySheet({ lib, day, entry, taken, save, close }: { lib: Library; day: Weekday; entry?: TemplateEntry; taken: [string, string][]; save: Save; close: () => void }) {
   const t = entry?.timing;
   const [activityId, setActivityId] = useState(entry?.activityId);
-  const [prayer, setPrayer] = useState<Prayer | undefined>(typeof t === 'object' ? t.prayer : undefined);
+  const own = lib.activities.find((a) => a.id === activityId)?.defaultDurationMin;
+  const [prayerMode, setPrayerMode] = useState(typeof t === 'object');
+  const [prayer, setPrayer] = useState<Prayer>(typeof t === 'object' ? t.prayer : 'fajr');
   const [fixed, setFixed] = useState(typeof t === 'string' ? t : '');
-  const [offset, setOffset] = useState(typeof t === 'object' ? String(Math.abs(t.offsetMin)) : '0');
-  const [after, setAfter] = useState(typeof t === 'object' ? t.offsetMin >= 0 : true);
-  const [duration, setDuration] = useState(entry?.durationMin ? String(entry.durationMin) : '');
+  const [offset, setOffset] = useState(typeof t === 'object' ? t.offsetMin : 0);
+  const [duration, setDuration] = useState(entry?.durationMin);
+  const [editing, setEditing] = useState<'offset' | 'length'>();
+  const [error, setError] = useState('');
+  const length = duration ?? own ?? 30;
 
   const submit = () => {
-    if (!activityId) return Alert.alert('Pick an activity.');
-    let timing: Timing;
-    if (prayer) {
-      const n = Number(offset || 0);
-      if (!Number.isInteger(n) || n < 0) return Alert.alert('Minutes must be a whole number.');
-      timing = { prayer, offsetMin: after ? n : -n };
-    } else if (/^([01]\d|2[0-3]):[0-5]\d$/.test(fixed)) timing = fixed;
-    else return Alert.alert('Set a time, or pick a prayer.');
-    const fields = { weekday: day, activityId, timing, durationMin: duration ? Number(duration) : undefined };
-    if (save(entry ? updateEntry(lib, entry.id, fields, checkFor(day)) : addEntry(lib, fields, checkFor(day)))) close();
+    if (!activityId) return setError('Pick an activity.');
+    if (!prayerMode && !fixed) return setError('Set a start time.');
+    const timing: Timing = prayerMode ? { prayer, offsetMin: offset } : fixed;
+    const fields = { weekday: day, activityId, timing, durationMin: duration && duration !== own ? duration : undefined };
+    const err = save(entry ? updateEntry(lib, entry.id, fields, checkFor(day)) : addEntry(lib, fields, checkFor(day)));
+    if (err) setError(err);
+    else close();
   };
 
   return (
-    <ScrollView contentContainerStyle={s.screen} keyboardShouldPersistTaps="handled">
-      <Text style={s.h1}>
-        {entry ? 'Edit' : 'Add to'} {DAY[day]}
-      </Text>
-      <Text style={s.text}>Activity</Text>
+    <Sheet title={`${entry ? 'Edit' : 'Add to'} ${DAY_NAMES[day]}`} onCancel={close} action={{ label: 'Save', onPress: submit }}>
+      <Kicker>Activity</Kicker>
       <View style={s.row}>
         {liveActivities(lib).map((a) => (
           <Chip
             key={a.id}
             label={a.name}
             on={activityId === a.id}
-            onPress={() => setActivityId(a.id)}
+            onPress={() => {
+              setActivityId(a.id);
+              setDuration(undefined);
+              setError('');
+            }}
           />
         ))}
       </View>
-      <Text style={s.text}>When</Text>
-      <View style={s.row}>
-        <Chip label="Fixed time" on={!prayer} onPress={() => setPrayer(undefined)} />
-        {PRAYERS.map(([p, name]) => (
-          <Chip key={p} label={name} on={prayer === p} onPress={() => setPrayer(p)} />
-        ))}
-      </View>
-      {prayer ? (
-        <View style={s.row}>
-          <TextInput
-            style={[s.input, { width: 80 }]}
-            value={offset}
-            onChangeText={setOffset}
-            keyboardType="number-pad"
-            accessibilityLabel="Minutes from the prayer"
-          />
-          <Text style={s.text}>min</Text>
-          <Chip label="before" on={!after} onPress={() => setAfter(false)} />
-          <Chip label="after" on={after} onPress={() => setAfter(true)} />
-        </View>
+      <Kicker>When</Kicker>
+      <Segmented options={['Fixed time', 'Around a prayer'] as const} value={prayerMode ? 'Around a prayer' : 'Fixed time'} onChange={(v) => setPrayerMode(v === 'Around a prayer')} />
+      {prayerMode ? (
+        <>
+          <View style={s.row}>
+            {PRAYERS.map(([p, name]) => (
+              <Chip key={p} label={name} on={prayer === p} onPress={() => setPrayer(p)} />
+            ))}
+          </View>
+          <Group>
+            <Row label="Offset" value={offset === 0 ? 'at the prayer' : `${Math.abs(offset)} min ${offset > 0 ? 'after' : 'before'}`} valueColor={C.gold} onPress={() => setEditing('offset')} />
+            <Row label={`Length on ${DAY[day]}`} value={`${length} min${own !== undefined ? ` (default ${own})` : ''}`} onPress={() => setEditing('length')} />
+          </Group>
+          <ErrorText>{error}</ErrorText>
+        </>
       ) : (
-        <TimeField label="Start" value={fixed} onChange={setFixed} />
+        <SlotPicker
+          start={fixed}
+          length={length}
+          own={own}
+          suggest={nextFreeSlot('06:00', taken)}
+          error={error}
+          onChange={(st, len) => {
+            setFixed(st);
+            setDuration(len);
+            setError('');
+          }}
+        />
       )}
-      <TextInput
-        style={s.input}
-        value={duration}
-        onChangeText={setDuration}
-        keyboardType="number-pad"
-        placeholder={`Minutes on ${DAY[day]} (default ${lib.activities.find((a) => a.id === activityId)?.defaultDurationMin ?? '—'})`}
-        placeholderTextColor={C.muted}
-        accessibilityLabel="Duration on this day"
-      />
-      <Btn title="Save" kind="primary" onPress={submit} />
-      {entry && <Btn title={`Remove from ${DAY[day]}`} kind="danger" onPress={() => save(removeEntry(lib, entry.id)) && close()} />}
-      <Btn title="Cancel" onPress={close} />
-    </ScrollView>
+      {entry && (
+        <Btn
+          kind="destructive"
+          title={`Remove from ${DAY_NAMES[day]}`}
+          onPress={() => {
+            save(removeEntry(lib, entry.id));
+            close();
+          }}
+        />
+      )}
+      {editing === 'offset' && (
+        <MinutesSheet
+          title="Offset"
+          value={String(Math.abs(offset))}
+          after={offset >= 0}
+          onCancel={() => setEditing(undefined)}
+          onDone={(m, after) => {
+            setOffset(after ? m : -m);
+            setEditing(undefined);
+          }}
+        />
+      )}
+      {editing === 'length' && (
+        <MinutesSheet
+          title={`Length on ${DAY[day]}`}
+          value={String(length)}
+          onCancel={() => setEditing(undefined)}
+          onDone={(m) => {
+            setDuration(m);
+            setEditing(undefined);
+          }}
+        />
+      )}
+    </Sheet>
   );
 }
