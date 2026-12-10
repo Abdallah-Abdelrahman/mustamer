@@ -9,3 +9,10 @@ Personal iPhone app based on the *Make Time* method (Highlight, Reflect): a dail
 ## Branches
 - `dev` is the default branch. Every PR targets `dev`.
 - `main` gets releases only.
+
+## Code layout
+- `src/core`: pure TypeScript rules, no platform imports (lint-enforced). Time comes in through an injected `Clock`.
+- `src/adapters`: thin platform shells (SQLite, notifications, files).
+- `src/ui`: React Native screens.
+
+`npm run lint`, `npm run typecheck`, `npm test` run on every PR (Linux). The unsigned IPA is built on macOS only for `v*` tags or a manual run of the **IPA** workflow, and published as a release asset.
