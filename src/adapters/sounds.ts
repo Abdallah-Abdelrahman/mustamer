@@ -16,6 +16,7 @@ const BUNDLED: Record<string, number> = {
   s4: require('../../assets/sounds/s4-wood-knock.caf'),
   s5: require('../../assets/sounds/s5-bright-rise.caf'),
   s6: require('../../assets/sounds/s6-glass-ping.caf'),
+  a1: require('../../assets/sounds/a1-adhan.caf'),
   c2: require('../../assets/sounds/c2-sparkle-burst.caf'),
 };
 

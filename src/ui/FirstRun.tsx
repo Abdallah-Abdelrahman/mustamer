@@ -25,7 +25,7 @@ const STEPS = ['Alerts', 'Location', 'Prayer times', 'Activities', 'Evening'] as
 export default function FirstRun({ onDone }: { onDone: () => void }) {
   const [step, setStep] = useState(0);
   const [draft, setDraft] = useState<Draft>(DEFAULTS);
-  const [lib, setLib] = useState<Library>(() => repo.library() ?? seedLibrary(DEFAULT_SOUNDS.task)); // five prayers [D63]
+  const [lib, setLib] = useState<Library>(() => repo.library() ?? seedLibrary()); // five prayers [D63]
   const [alerts, setAlerts] = useState('');
   const [name, setName] = useState('');
   const [minutes, setMinutes] = useState('30');
@@ -88,7 +88,7 @@ export default function FirstRun({ onDone }: { onDone: () => void }) {
 
       {step === 3 && (
         <View style={{ gap: 12 }}>
-          <Text style={s.note}>The five prayers are ready. Add the things you do; you place them on weekdays in Templates.</Text>
+          <Text style={s.note}>The Prayers block is ready: the five prayers at their times, every day. Add the things you do; you place them on weekdays in Templates.</Text>
           {liveActivities(lib).map((a) => (
             <Text key={a.id} style={s.text}>
               {a.name} · {a.defaultDurationMin} min · {BUILTIN_SOUNDS.find((x) => x.id === a.soundId)?.name ?? 'custom sound'}

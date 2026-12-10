@@ -39,20 +39,40 @@ const PRAYERS = [
   ['isha', 'Isha'],
 ] as const;
 
-// First run: the five mandatory prayers, empty templates, nothing else [D61, D63].
-export const seedLibrary = (soundId: string): Library => ({
-  activities: PRAYERS.map(([prayer, name]) => ({
-    id: `prayer-${prayer}`,
-    name,
-    defaultDurationMin: 15,
-    soundId,
-    prayer,
-    seeded: true,
-  })),
-  entries: [],
-});
+export const ADHAN_SOUND = 'a1';
+export const JUMUAH_ID = 'prayer-jumuah';
 
-export const liveActivities = (lib: Library) => lib.activities.filter((a) => !a.deletedAt);
+// The Prayers block [D71-D76]: the five prayers plus Jumu'ah, kept as hidden activities so history and
+// Fajr x7 keep their ids. Default sound is the adhan; Jumu'ah replaces Dhuhr on Fridays.
+const prayerActivities = (): Activity[] => [
+  ...PRAYERS.map(([prayer, name]) => ({ id: `prayer-${prayer}`, name, defaultDurationMin: 15, soundId: ADHAN_SOUND, prayer, seeded: true })),
+  { id: JUMUAH_ID, name: "Jumu'ah", defaultDurationMin: 45, soundId: ADHAN_SOUND, prayer: 'dhuhr', seeded: true },
+];
+
+// First run: the Prayers block, empty templates, nothing else [D61, D71].
+export const seedLibrary = (): Library => ({ activities: prayerActivities(), entries: [] });
+
+// The block's prayers in time order, as that weekday has them [D72, D76].
+export const prayersOn = (lib: Library, day: Weekday): Activity[] =>
+  lib.activities.filter((a) => a.prayer && a.id !== (day === 'fri' ? 'prayer-dhuhr' : JUMUAH_ID));
+
+// The block on every weekday, as template entries at each prayer's own time. Not in `entries`, so it
+// can't be removed from a template or copied [D71].
+export const blockEntries = (lib: Library, day: Weekday): TemplateEntry[] =>
+  prayersOn(lib, day).map((a) => ({ id: a.id, weekday: day, activityId: a.id, timing: { prayer: a.prayer!, offsetMin: 0 } }));
+
+// v1.0 libraries had the five prayers as plain activities with template entries [D63]. Their entries fold
+// into the block, the adhan becomes the block sound and Jumu'ah is added; past plan items are untouched.
+export function foldPrayers(lib: Library): Library {
+  const stale = (e: TemplateEntry) => lib.activities.some((a) => a.id === e.activityId && a.prayer);
+  const entries = lib.entries.filter((e) => !stale(e));
+  if (lib.activities.some((a) => a.id === JUMUAH_ID)) return entries.length === lib.entries.length ? lib : { ...lib, entries };
+  const block = prayerActivities().map((p) => ({ ...p, ...lib.activities.find((a) => a.id === p.id), soundId: ADHAN_SOUND, deletedAt: undefined }));
+  return { activities: [...block, ...lib.activities.filter((a) => !a.prayer)], entries };
+}
+
+// Your own activities: the Prayers block is shown as one item of its own [D71].
+export const liveActivities = (lib: Library) => lib.activities.filter((a) => !a.deletedAt && !a.prayer);
 
 type ActivityFields = Pick<Activity, 'name' | 'defaultDurationMin' | 'soundId'>;
 

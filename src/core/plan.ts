@@ -1,5 +1,5 @@
 import { canStartAt, weekday, type PlanDate } from './calendar';
-import { entryDuration, newId, QIYAM_ERROR, type Library } from './library';
+import { blockEntries, entryDuration, newId, QIYAM_ERROR, type Library } from './library';
 import { resolveTiming, type PrayerTimes } from './prayer';
 
 export type Outcome = 'pending' | 'done' | 'partly' | 'skipped' | 'missed';
@@ -72,8 +72,11 @@ export function syncTemplate(existing: DayPlan | undefined, ctx: PlanContext): D
       (!i.entryId || i.editedByHand || i.isHighlight || !untouched(i)),
   );
   const keptIds = new Set(kept.map((i) => i.id));
-  const fromTemplate = ctx.lib.entries
-    .filter((e) => e.weekday === weekday(ctx.date) && !plan.droppedEntryIds.includes(e.id))
+  // The Prayers block expands into one item per prayer [D72]. A prayer already kept from a v1.0 prayer entry
+  // (started or edited before the block existed) isn't added twice.
+  const block = blockEntries(ctx.lib, weekday(ctx.date)).filter((e) => !kept.some((i) => i.entryId && i.activityId === e.activityId));
+  const fromTemplate = [...ctx.lib.entries.filter((e) => e.weekday === weekday(ctx.date)), ...block]
+    .filter((e) => !plan.droppedEntryIds.includes(e.id))
     .flatMap((e) => {
       const id = `${ctx.date}:${e.id}`;
       if (keptIds.has(id)) return [];

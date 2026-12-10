@@ -29,9 +29,8 @@ const input = (plans: DayPlan[], now = at(today, '06:00')): PlannerInput => ({
   now,
   timeZone: tz,
   plans,
-  lib: seedLibrary('S1'),
+  lib: seedLibrary(),
   fajrOf,
-  importedSoundIds: [],
   sounds: { task: 'S1', highlight: 'S5', reflect: 'S3' },
   reflectTime: '21:30',
   reflectedDates: [],
@@ -54,6 +53,15 @@ test('each task gets three alerts: heads-up -5, start with buttons, nudge +10', 
     expect(planNotifications(input([plan(today, [item(today, '09:00', done)])])).some((w) => w.id.startsWith(t.id))).toBe(false);
 });
 
+test('a prayer gets two alerts: the adhan at its time, then a nudge +10 with the task sound [D75]', () => {
+  const p = item(today, '11:50', { activityId: 'prayer-dhuhr' });
+  const wanted = planNotifications(input([plan(today, [p])])).filter((w) => w.id.startsWith(p.id));
+  expect(wanted.map((w) => [w.kind, w.at.toISOString(), w.soundId, w.category])).toEqual([
+    ['start', at(today, '11:50').toISOString(), 'a1', 'task'],
+    ['nudge', at(today, '12:00').toISOString(), 'S1', 'task'],
+  ]);
+});
+
 test('no task alerts in the Qiyam slot: a heads-up before Fajr is dropped', () => {
   const ids = planNotifications(input([plan(today, [item(today, '05:02')])], at(today, '00:30'))).map((w) => w.id);
   expect(ids).toContain(`${today}:05:02:start:0`);
@@ -61,10 +69,11 @@ test('no task alerts in the Qiyam slot: a heads-up before Fajr is dropped', () =
 });
 
 describe('64-pending budget', () => {
-  // 5 days x 8 tasks x 3 alerts + reminders, far over the budget.
+  // 5 days x (5 tasks x 3 alerts + 3 prayers x 2 alerts) + reminders, far over the budget.
+  const prayerAt: Record<string, string> = { '11:00': 'prayer-dhuhr', '15:00': 'prayer-asr', '19:00': 'prayer-isha' };
   const plans = Array.from({ length: 5 }, (_, d) => {
     const date = addDays(today, d);
-    return plan(date, ['07:00', '09:00', '11:00', '13:00', '15:00', '17:00', '19:00', '20:00'].map((h) => item(date, h)));
+    return plan(date, ['07:00', '09:00', '11:00', '13:00', '15:00', '17:00', '19:00', '20:00'].map((h) => item(date, h, { activityId: prayerAt[h] })));
   });
   const wanted = planNotifications(input(plans));
 
@@ -80,6 +89,7 @@ describe('64-pending budget', () => {
     // The 15 slots left go to the earliest heads-ups and nudges.
     expect(wanted.filter((w) => w.kind === 'headsup' || w.kind === 'nudge')).toHaveLength(60 - 45);
     expect(wanted.some((w) => w.id === `${today}:07:00:headsup:0`)).toBe(true);
+    expect(wanted.some((w) => w.kind === 'headsup' && Object.keys(prayerAt).some((h) => w.id.includes(`:${h}:`)))).toBe(false);
   });
 
   test('one "open Mustamer" warning, last', () => {
