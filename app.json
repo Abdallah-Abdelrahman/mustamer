@@ -15,9 +15,29 @@
     },
     "plugins": [
       "./plugins/withoutPushEntitlement",
-      "expo-notifications",
+      [
+        "expo-notifications",
+        {
+          "sounds": [
+            "./assets/sounds/s1-soft-chime.caf",
+            "./assets/sounds/s2-marimba.caf",
+            "./assets/sounds/s3-singing-bowl.caf",
+            "./assets/sounds/s4-wood-knock.caf",
+            "./assets/sounds/s5-bright-rise.caf",
+            "./assets/sounds/s6-glass-ping.caf",
+            "./assets/sounds/c2-sparkle-burst.caf"
+          ]
+        }
+      ],
       "expo-asset",
-      "expo-sqlite"
+      "expo-sqlite",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": false,
+          "enableBackgroundPlayback": false
+        }
+      ]
     ]
   }
 }

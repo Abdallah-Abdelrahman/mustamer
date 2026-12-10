@@ -5,7 +5,6 @@ import type { ActionQueuePort, QueuedAction } from '../core/actionQueue';
 const native = requireNativeModule<{
   read(): QueuedAction[];
   ack(count: number): void;
-  installSound(fromUri: string, name: string): void;
 }>('ActionQueue');
 
 export const actionQueue: ActionQueuePort = {
@@ -13,5 +12,3 @@ export const actionQueue: ActionQueuePort = {
   ack: (count) => native.ack(count),
 };
 
-// Copies a sound file into Library/Sounds, where iOS can play it as a notification sound.
-export const installSound = (fromUri: string, name: string) => native.installSound(fromUri, name);
