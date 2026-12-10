@@ -1,0 +1,75 @@
+import { atLocal } from './calendar';
+import { seedLibrary } from './library';
+import type { DayPlan, PlanItem } from './plan';
+import { finishReflect, next, pickTomorrowHighlight, qiyamNothing, rateHighlight, setFocus, setReason, startReflect, toggleMove, type ReflectContext, type ReflectDraft } from './reflect';
+import { createRepository, memoryRows } from './repository';
+
+const tz = 'Africa/Cairo';
+const fri = '2026-12-18';
+const sat = '2026-12-19';
+const at = (d: string, hhmm: string) => atLocal(d, hhmm, tz);
+const t = (d: string) => ({ fajr: at(d, '05:00'), sunrise: at(d, '06:30'), dhuhr: at(d, '11:50'), asr: at(d, '14:40'), maghrib: at(d, '17:00'), isha: at(d, '18:20') });
+
+const item = (id: string, hhmm: string, isHighlight = false): PlanItem => ({
+  id,
+  planDate: fri,
+  title: id,
+  plannedStart: at(fri, hhmm),
+  plannedEnd: at(fri, hhmm),
+  tz,
+  isHighlight,
+  unscheduled: false,
+  editedByHand: false,
+  moveCount: 0,
+  snoozeCount: 0,
+  outcome: 'pending',
+});
+
+const ok = <T,>(r: T | string): T => {
+  if (typeof r === 'string') throw new Error(r);
+  return r;
+};
+
+test('a Reflect after midnight counts for the day before and sets up the next day', () => {
+  const repo = createRepository(memoryRows());
+  const plan: DayPlan = { date: fri, status: 'built', droppedEntryIds: [], items: [item('read', '09:00'), item('write', '10:00', true)] };
+  repo.savePlan(plan);
+  const ctx: ReflectContext = { now: at(sat, '00:30'), timeZone: tz, lib: seedLibrary('S1'), prayersOf: t, weeklyReviewDay: 'fri' };
+  const counted = { badges: 0, refresh: 0 };
+
+  let d: ReflectDraft = ok(startReflect(repo, ctx));
+  expect(d.date).toBe(fri);
+  expect(d.step).toBe('skipped'); // 'read' was never tapped: missed
+  expect(next(d, ctx, repo)).toMatch(/reason/);
+  d = ok(next(setReason(d, 'read', 'tired'), ctx, repo));
+  d = ok(next(toggleMove(d, 'read'), ctx, repo));
+  expect(d.step).toBe('highlight');
+  d = ok(next(rateHighlight(d, 'yes'), ctx, repo));
+  d = ok(next(setFocus(d, 4), ctx, repo));
+  d = ok(next(qiyamNothing(d), ctx, repo));
+  expect(d.step).toBe('tomorrow');
+  d = ok(pickTomorrowHighlight(d, ctx, { title: 'Ship T8', start: at(sat, '09:00'), end: at(sat, '10:00') }));
+  d = ok(next(d, ctx, repo));
+  expect(d.step).toBe('review'); // the reflected date is Friday, the review day
+  d = ok(
+    finishReflect(d, ctx, repo, {
+      newBadges: () => (counted.badges++, []),
+      refresh: () => void counted.refresh++,
+    }),
+  );
+
+  expect(d.step).toBe('done');
+  expect(repo.reflections(fri, sat).map((r) => r.planDate)).toEqual([fri]);
+  expect(repo.plan(fri)!.items.map((i) => [i.id, i.outcome, i.skipReason])).toEqual([
+    ['read', 'missed', 'tired'],
+    ['write', 'done', undefined],
+  ]);
+  const tomorrow = repo.plan(sat)!;
+  expect(tomorrow.status).toBe('built');
+  expect(tomorrow.items.map((i) => [i.title, i.unscheduled, i.isHighlight])).toEqual([
+    ['read', true, false],
+    ['Ship T8', false, true],
+  ]);
+  expect(repo.reviews()).toEqual([fri]);
+  expect(counted).toEqual({ badges: 1, refresh: 1 });
+});

@@ -57,6 +57,10 @@ export function createRepository(rows: Rows) {
     restDays: () => all<PlanDate>('restDays'),
     setRestDay: (date: PlanDate, rest: boolean) => (rest ? put('restDays', date, date) : rows.remove('restDays', date)),
 
+    // Weekly reviews done, keyed by the review day's date [D35].
+    reviews: () => all<PlanDate>('reviews'),
+    saveReview: (date: PlanDate) => put('reviews', date, date),
+
     badges: () => all<BadgeAward>('badges'),
     saveBadge: (a: BadgeAward) => put('badges', a.badgeId, a),
 

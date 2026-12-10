@@ -31,6 +31,7 @@ export type PlannerInput = {
   weeklyReviewDay: Weekday;
   weeklyReviewTime: string;
   reviewedDates: PlanDate[]; // weekly review already done on that date
+  overdueReview?: PlanDate; // a review day that passed without its review (dueReview in reflect.ts)
   budget?: number;
 };
 
@@ -96,7 +97,16 @@ function reminders(input: PlannerInput): WantedNotification[] {
         out.push({ id: `${p.date}:review:0`, kind: 'review', at: reviewAt, title: 'Weekly review', body: 'Close your week', soundId: sounds.reflect });
     }
     return out;
-  });
+  }).concat(overdueReminder(input));
+}
+
+// Fallback: a missed weekly review gets its own reminder at the next review time in the window [D35].
+function overdueReminder(input: PlannerInput): WantedNotification[] {
+  if (!input.overdueReview) return [];
+  const at = input.plans.map((p) => atLocal(p.date, input.weeklyReviewTime, input.timeZone)).find((t) => t > input.now);
+  return at
+    ? [{ id: `${input.overdueReview}:review:1`, kind: 'review', at, title: 'Weekly review', body: 'Last week is still open', soundId: input.sounds.reflect }]
+    : [];
 }
 
 // Pure: what should be pending right now. The adapter diffs it against iOS by id [D17].
