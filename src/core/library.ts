@@ -26,7 +26,10 @@ export type Library = { activities: Activity[]; entries: TemplateEntry[] };
 export type EntryCheck = { date: PlanDate; timeZone: string; prayers: PrayerTimes };
 
 // shortcut: not collision-proof across devices, fine for a single-user offline app.
-const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+export const QIYAM_ERROR =
+  'Midnight to Fajr is Qiyam: nothing can be planned there. Pick a time after Fajr and before midnight.';
+
+export const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
 const PRAYERS = [
   ['fajr', 'Fajr'],
@@ -99,7 +102,7 @@ function entryError(lib: Library, e: Omit<TemplateEntry, 'id'>, check: EntryChec
   const start = resolveTiming(check.date, e.timing, check.timeZone, check.prayers);
   // Nothing starts between midnight and Fajr, including offsets like "30 min before Fajr" [D58].
   if (!canStartAt(check.date, start, check.timeZone, () => check.prayers.fajr))
-    return 'Midnight to Fajr is Qiyam: nothing can be planned there. Pick a time after Fajr and before midnight.';
+    return QIYAM_ERROR;
   return null;
 }
 
