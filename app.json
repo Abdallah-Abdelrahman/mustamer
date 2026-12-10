@@ -3,7 +3,9 @@
     "name": "Mustamer",
     "slug": "mustamer",
     "version": "1.0.0",
-    "platforms": ["ios"],
+    "platforms": [
+      "ios"
+    ],
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -11,6 +13,10 @@
       "supportsTablet": false,
       "bundleIdentifier": "com.abdallahabdelrahman.mustamer"
     },
-    "plugins": ["./plugins/withoutPushEntitlement"]
+    "plugins": [
+      "./plugins/withoutPushEntitlement",
+      "expo-notifications",
+      "expo-asset"
+    ]
   }
 }
