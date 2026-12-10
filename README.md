@@ -5,6 +5,7 @@ Personal iPhone app based on the *Make Time* method (Highlight, Reflect): a dail
 - Spec (approved v3): [`docs/spec.md`](docs/spec.md)
 - Picked mockups and sound samples: [`docs/mockups/`](docs/mockups/)
 - Work is tracked as GitHub issues T1-T19 (spike → core → adapters → UI).
+- Install: the `Mustamer.ipa` asset of the latest release, sideloaded with SideStore. Each release's notes are the manual test script ([`docs/manual-test.md`](docs/manual-test.md)).
 
 ## Branches
 - `dev` is the default branch. Every PR targets `dev`.
