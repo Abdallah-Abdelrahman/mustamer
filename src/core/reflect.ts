@@ -64,12 +64,14 @@ export function startReflect(repo: Repository, ctx: ReflectContext): ReflectDraf
   const date = reflectDate(ctx.now, ctx.timeZone, fajrOf(ctx));
   const saved = repo.plan(date);
   if (!saved) return 'There is no plan to reflect on.';
+  // A second Reflect would move tasks and build tomorrow twice.
+  if (repo.reflections(date, date).length) return 'Reflect is already done for this day.';
   const plan = missPending(settle(saved, ctx.now, ctx.timeZone));
   const d: ReflectDraft = { date, step: 'skipped', plan, moveIds: [], note: '', qiyam: [], qiyamNothing: false, celebrations: [] };
   return enter(d, ctx, steps(d, ctx)[0], repo);
 }
 
-const isLast = (d: ReflectDraft, ctx: ReflectContext) => steps(d, ctx).at(-1) === d.step;
+export const isLast = (d: ReflectDraft, ctx: ReflectContext) => steps(d, ctx).at(-1) === d.step;
 
 function stepError(d: ReflectDraft): string | null {
   if (d.step === 'skipped' && toExplain(d).some((i) => !i.skipReason)) return 'Give each skipped or missed task a reason.';
