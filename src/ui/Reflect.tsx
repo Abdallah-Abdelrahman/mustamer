@@ -5,7 +5,7 @@ import { refresh } from '../adapters/refresh';
 import { previewSound } from '../adapters/sounds';
 import { systemClock } from '../adapters/systemClock';
 import { awardBadges, BADGES, loadHistory } from '../core/badges';
-import { addDays, isFinal, localDate, reflectDate, type PlanDate } from '../core/calendar';
+import { addDays, localDate, reflectDate } from '../core/calendar';
 import { liveActivities } from '../core/library';
 import { highlightOf } from '../core/plan';
 import { prayerTimes } from '../core/prayer';
@@ -32,11 +32,11 @@ import {
 } from '../core/reflect';
 import type { BadgeAward } from '../core/repository';
 import { CELEBRATION_SOUND } from '../core/sounds';
-import { weeklyStats } from '../core/stats';
 import { repo } from './db';
 import { Btn, Chip, hhmm, TimeField } from './fields';
 import { C, s } from './theme';
 import { dayTitle, slotOf } from './Today';
+import { openDatesNow, StatsCard } from './Week';
 
 const reflectCtx = (): ReflectContext => {
   const st = repo.settings()!;
@@ -51,12 +51,8 @@ const reflectCtx = (): ReflectContext => {
 
 // Saves newly earned badges, returns the ones not celebrated yet [D32].
 function toCelebrate(): BadgeAward[] {
-  const ctx = reflectCtx();
-  const fajrOf = (d: PlanDate) => ctx.prayersOf(d).fajr;
-  const today = localDate(ctx.now, ctx.timeZone);
-  const reflected = new Set(repo.reflections(addDays(today, -1), today).map((r) => r.planDate));
-  const openDates = [addDays(today, -1), today].filter((d) => !isFinal(d, reflected.has(d), ctx.now, fajrOf));
-  return awardBadges(repo, loadHistory(repo, ctx.lib, today, openDates));
+  const now = new Date();
+  return awardBadges(repo, loadHistory(repo, repo.library()!, localDate(now, systemClock.timeZone), openDatesNow(now)));
 }
 
 // On app open: badges from days the app wasn't opened; today's wait for tonight's Reflect [module 8].
@@ -378,27 +374,11 @@ function ReviewStep({ draft }: StepProps) {
   const fri = addDays(ws, 6);
   const plans = repo.plans(ws, fri).map((p) => (p.date === draft.date ? draft.plan : p));
   const qiyam = [...repo.qiyam(ws, fri).filter((q) => q.planDate !== draft.date), ...draft.qiyam];
-  const st = weeklyStats({ weekStart: ws, until: fri, openDates: [], plans, qiyam, rest: new Set(repo.restDays()) });
-  const line = (label: string, value: string) => (
-    <Text style={s.text} key={label}>
-      <Text style={{ color: C.muted }}>{label}: </Text>
-      {value}
-    </Text>
-  );
-  const reasons = Object.entries(st.skipsByReason).map(([r, n]) => `${r} ${n}`).join(', ');
   return (
-    <View style={s.card}>
-      <Text style={s.kicker}>
-        {dayTitle(ws)} – {dayTitle(fri)}
-      </Text>
-      {line('Highlight', `${st.highlightHits} of ${st.highlightDays} days`)}
-      {line('Planned vs actual', `${st.plannedMin} min vs ${st.actualMin} min`)}
-      {line('Skips by reason', reasons || 'none')}
-      {line('Most skipped', st.mostSkipped.slice(0, 3).map((m) => `${m.title} ×${m.count}`).join(', ') || 'none')}
-      {line('Moved 3+ times', st.movedOften.map((m) => `${m.title} (${m.moveCount}×)`).join(', ') || 'none')}
-      {line('Qiyam', `${st.qiyamNights} of 7 nights${st.qiyamMinutes.length ? ' · ' + st.qiyamMinutes.map((q) => `${q.title} ${q.minutes} min`).join(', ') : ''}`)}
+    <>
+      <StatsCard weekStart={ws} until={fri} openDates={[]} plans={plans} qiyam={qiyam} />
       <Text style={s.note}>Adjust next week&apos;s templates in Templates.</Text>
-    </View>
+    </>
   );
 }
 

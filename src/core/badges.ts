@@ -4,18 +4,18 @@ import { highlightOf, type DayPlan, type PlanItem } from './plan';
 import type { BadgeAward, Reflection, Repository } from './repository';
 import { streak, type Streak, type StreakInput } from './streaks';
 
-// Draft list [D29]; thresholds are proposals Abdallah can edit.
+// Draft list [D29]; thresholds are proposals Abdallah can edit. `target` is for the jar's "n/target" label.
 export const BADGES = [
-  { id: 'first-full-week', name: 'First Full Week', rule: 'Reflect every non-rest day of one Saturday-to-Friday week.', oneOff: false },
-  { id: 'highlight-7', name: 'Highlight 7', rule: 'A 7-day Highlight streak.', oneOff: false },
-  { id: 'highlight-30', name: 'Highlight 30', rule: 'A 30-day Highlight streak.', oneOff: false },
-  { id: 'highlight-100', name: 'Highlight 100', rule: 'A 100-day Highlight streak.', oneOff: false },
-  { id: 'reflect-30', name: 'Reflect 30', rule: 'A 30-day Reflect streak.', oneOff: false },
-  { id: 'zero-skip', name: 'Zero-Skip Day', rule: 'A day with 3 or more planned tasks and none skipped or missed.', oneOff: true },
-  { id: 'fajr-7', name: 'Fajr ×7', rule: 'A Fajr task started within 5 min of its time, 7 non-rest days in a row.', oneOff: false },
-  { id: 'comeback', name: 'Comeback', rule: 'After losing a Highlight streak of 7 or more, reach 3 again.', oneOff: true },
-  { id: 'focus-5', name: 'Focus 5', rule: 'Focus rated 5/5 on 3 days in one week.', oneOff: false },
-  { id: 'on-time-50', name: 'On Time ×50', rule: '50 tasks started no more than 5 min after their time.', oneOff: false },
+  { id: 'first-full-week', name: 'First Full Week', rule: 'Reflect every non-rest day of one Saturday-to-Friday week.', oneOff: false, target: 7 },
+  { id: 'highlight-7', name: 'Highlight 7', rule: 'A 7-day Highlight streak.', oneOff: false, target: 7 },
+  { id: 'highlight-30', name: 'Highlight 30', rule: 'A 30-day Highlight streak.', oneOff: false, target: 30 },
+  { id: 'highlight-100', name: 'Highlight 100', rule: 'A 100-day Highlight streak.', oneOff: false, target: 100 },
+  { id: 'reflect-30', name: 'Reflect 30', rule: 'A 30-day Reflect streak.', oneOff: false, target: 30 },
+  { id: 'zero-skip', name: 'Zero-Skip Day', rule: 'A day with 3 or more planned tasks and none skipped or missed.', oneOff: true, target: 1 },
+  { id: 'fajr-7', name: 'Fajr ×7', rule: 'A Fajr task started within 5 min of its time, 7 non-rest days in a row.', oneOff: false, target: 7 },
+  { id: 'comeback', name: 'Comeback', rule: 'After losing a Highlight streak of 7 or more, reach 3 again.', oneOff: true, target: 1 },
+  { id: 'focus-5', name: 'Focus 5', rule: 'Focus rated 5/5 on 3 days in one week.', oneOff: false, target: 3 },
+  { id: 'on-time-50', name: 'On Time ×50', rule: '50 tasks started no more than 5 min after their time.', oneOff: false, target: 50 },
 ] as const;
 export type BadgeId = (typeof BADGES)[number]['id'];
 
