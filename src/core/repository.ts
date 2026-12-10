@@ -30,7 +30,7 @@ export type Rows = {
 
 export type Repository = ReturnType<typeof createRepository>;
 
-const DATE_FIELDS = new Set(['plannedStart', 'plannedEnd', 'actualStart', 'actualEnd', 'completedAt', 'celebratedAt']);
+const DATE_FIELDS = new Set(['plannedStart', 'plannedEnd', 'actualStart', 'actualEnd', 'snoozedAt', 'completedAt', 'celebratedAt']);
 const parse = <T>(json: string): T => JSON.parse(json, (k, v) => (DATE_FIELDS.has(k) && typeof v === 'string' ? new Date(v) : v));
 
 export function createRepository(rows: Rows) {
