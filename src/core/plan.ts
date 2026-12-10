@@ -18,7 +18,8 @@ export type PlanItem = {
   editedByHand: boolean;
   movedFromItemId?: string;
   moveCount: number;
-  snoozeCount: number;
+  snoozeCount: number; // max 3 [D55]
+  snoozedAt?: Date; // last Snooze tap; the snoozed alert fires 10 min later
   actualStart?: Date;
   actualEnd?: Date;
   outcome: Outcome;
