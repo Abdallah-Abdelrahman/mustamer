@@ -1,17 +1,15 @@
 import * as Notifications from 'expo-notifications';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
-import { Alert, AppState, Button, Pressable, ScrollView, StyleSheet, Text } from 'react-native';
+import { Alert, AppState, Button, Modal, Pressable, ScrollView, StyleSheet, Text } from 'react-native';
 import { actionQueue } from '../adapters/actionQueue';
-import { exportBackup, pickBackup, restoreBackup } from '../adapters/backup';
-import { gpsLocation } from '../adapters/location';
 import { importSound, previewSound } from '../adapters/sounds';
-import { openRows } from '../adapters/sqliteRows';
 import type { QueuedAction } from '../core/actionQueue';
-import { describeBackup } from '../core/backup';
-import { COUNTRIES } from '../core/cities';
-import { createRepository, type Sound } from '../core/repository';
+import type { Sound } from '../core/repository';
 import { BUILTIN_SOUNDS, IMPORT_NOTE } from '../core/sounds';
+import { repo } from './db';
+import FirstRun from './FirstRun';
+import Settings from './Settings';
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -21,9 +19,6 @@ Notifications.setNotificationHandler({
     shouldSetBadge: false,
   }),
 });
-
-const rows = openRows();
-const repo = createRepository(rows);
 
 // Test: a task alert in 1 min (Start / Snooze 10 min / Skip) and its nudge 10 min later, with the chosen sound.
 async function scheduleTestTask(sound: Sound) {
@@ -36,12 +31,11 @@ async function scheduleTestTask(sound: Sound) {
   await Notifications.scheduleNotificationAsync({ identifier: `${item}:nudge:0`, content: nudge, trigger: after(660) });
 }
 
-// Test screen for T1, T13 and T14, replaced by Today (T16). Shows the tap queue without acking: nothing saves it yet.
-export default function App() {
+// Test screen for T1 and T13, replaced by Today (T16). Shows the tap queue without acking: nothing saves it yet.
+function TestScreen({ onSettings }: { onSettings: () => void }) {
   const [taps, setTaps] = useState<QueuedAction[]>(() => actionQueue.read());
   const [sounds, setSounds] = useState<Sound[]>(() => [...BUILTIN_SOUNDS, ...repo.sounds()]);
   const [chosen, setChosen] = useState<Sound>(BUILTIN_SOUNDS[0]);
-  const [where, setWhere] = useState('');
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => state === 'active' && setTaps(actionQueue.read()));
     return () => sub.remove();
@@ -58,39 +52,10 @@ export default function App() {
     }
   };
 
-  const fail = (title: string) => (e: unknown) => Alert.alert(title, e instanceof Error ? e.message : String(e));
-
-  const onLocate = () =>
-    gpsLocation()
-      .then((loc) =>
-        setWhere(loc ? `${loc.latitude.toFixed(4)}, ${loc.longitude.toFixed(4)}` : `No GPS: the city list (${COUNTRIES.length} countries) is the fallback`),
-      )
-      .catch(fail('Location failed'));
-
-  const onImportBackup = async () => {
-    const picked = await pickBackup();
-    if (!picked) return;
-    if (typeof picked === 'string') return Alert.alert("Can't use this file", picked);
-    Alert.alert('Replace all data?', `${describeBackup(picked.backup)}\n\nEverything in Mustamer now is replaced. This can't be undone.`, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Replace',
-        style: 'destructive',
-        onPress: () =>
-          restoreBackup(rows, picked)
-            .then(() => {
-              setSounds([...BUILTIN_SOUNDS, ...repo.sounds()]);
-              setChosen(BUILTIN_SOUNDS[0]);
-              Alert.alert('Backup restored');
-            })
-            .catch(fail('Restore failed')),
-      },
-    ]);
-  };
-
   return (
     <ScrollView contentContainerStyle={styles.container}>
       <Text style={styles.title}>Mustamer</Text>
+      <Button title="⚙ Settings" onPress={onSettings} />
       <Text style={styles.heading}>Sounds (tap to hear and choose)</Text>
       {sounds.map((s) => (
         <Pressable
@@ -110,12 +75,6 @@ export default function App() {
       <Button title="Import a sound from Files" onPress={onImport} />
       <Text style={styles.note}>{IMPORT_NOTE}</Text>
       <Button title={`Schedule test task with ${chosen.name} (alert in 1 min)`} onPress={() => scheduleTestTask(chosen)} />
-      <Text style={styles.heading}>Location</Text>
-      <Button title="Use my location (GPS)" onPress={onLocate} />
-      {!!where && <Text>{where}</Text>}
-      <Text style={styles.heading}>Backup</Text>
-      <Button title="Export backup" onPress={() => exportBackup(rows).catch(fail('Export failed'))} />
-      <Button title="Import backup" onPress={() => onImportBackup().catch(fail('Import failed'))} />
       <Text style={styles.heading}>Recorded taps</Text>
       <Button
         title="Clear recorded taps"
@@ -130,8 +89,32 @@ export default function App() {
           {new Date(t.at).toLocaleTimeString()} · {t.action} · {t.id}
         </Text>
       ))}
-      <StatusBar style="auto" />
+      <StatusBar style="dark" />
     </ScrollView>
+  );
+}
+
+// First run until settings exist [S1-S8]; Settings opens from the gear [D36].
+export default function App() {
+  const [ready, setReady] = useState(() => !!repo.settings());
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [generation, setGeneration] = useState(0);
+  if (!ready) return <FirstRun onDone={() => setReady(true)} />;
+  return (
+    <>
+      <TestScreen key={generation} onSettings={() => setSettingsOpen(true)} />
+      <Modal visible={settingsOpen} animationType="slide" onRequestClose={() => setSettingsOpen(false)}>
+        <Settings
+          onClose={() => setSettingsOpen(false)}
+          onRestored={() => {
+            setSettingsOpen(false);
+            setGeneration((g) => g + 1);
+            setReady(!!repo.settings());
+            Alert.alert('Backup restored');
+          }}
+        />
+      </Modal>
+    </>
   );
 }
 

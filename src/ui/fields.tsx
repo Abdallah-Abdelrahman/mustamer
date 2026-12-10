@@ -1,0 +1,177 @@
+import { useState } from 'react';
+import { Pressable, Text, TextInput, View } from 'react-native';
+import { gpsLocation } from '../adapters/location';
+import { previewSound } from '../adapters/sounds';
+import { localDate, WEEKDAYS, type Weekday } from '../core/calendar';
+import { citiesOf, cityLocation, COUNTRIES } from '../core/cities';
+import { prayerTimes, type Location, type PrayerMethod } from '../core/prayer';
+import type { Settings, Sound } from '../core/repository';
+import { systemClock } from '../adapters/systemClock';
+import { C, s } from './theme';
+
+export function Btn({ title, onPress, kind = 'plain' }: { title: string; onPress: () => void; kind?: 'plain' | 'primary' | 'danger' }) {
+  const bg = kind === 'primary' ? C.gold : C.card;
+  const fg = kind === 'primary' ? C.bg : kind === 'danger' ? C.danger : C.text;
+  return (
+    <Pressable accessibilityRole="button" onPress={onPress} style={{ backgroundColor: bg, borderRadius: 10, padding: 12, alignItems: 'center' }}>
+      <Text style={{ color: fg, fontSize: 15, fontWeight: '600' }}>{title}</Text>
+    </Pressable>
+  );
+}
+
+export function Chip({ label, on, onPress }: { label: string; on: boolean; onPress: () => void }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ selected: on }}
+      onPress={onPress}
+      style={{ borderRadius: 16, paddingHorizontal: 12, paddingVertical: 6, backgroundColor: on ? C.gold : C.card }}
+    >
+      <Text style={{ color: on ? C.bg : C.text, fontSize: 14 }}>{label}</Text>
+    </Pressable>
+  );
+}
+
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+// 'HH:MM', saved only when valid.
+export function TimeField({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
+  const [text, setText] = useState(value);
+  const bad = !HHMM.test(text);
+  return (
+    <View style={{ gap: 4 }}>
+      <Text style={s.text}>{label}</Text>
+      <TextInput
+        style={s.input}
+        value={text}
+        accessibilityLabel={label}
+        placeholder="21:30"
+        placeholderTextColor={C.muted}
+        keyboardType="numbers-and-punctuation"
+        onChangeText={(t) => {
+          setText(t);
+          if (HHMM.test(t)) onChange(t);
+        }}
+      />
+      {bad && <Text style={s.error}>Use 24-hour time, like 21:30.</Text>}
+    </View>
+  );
+}
+
+const DAY_NAMES: Record<Weekday, string> = { sat: 'Sat', sun: 'Sun', mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri' };
+
+export function DayChoice({ value, onChange }: { value: Weekday; onChange: (d: Weekday) => void }) {
+  return (
+    <View style={s.row}>
+      {WEEKDAYS.map((d) => (
+        <Chip key={d} label={DAY_NAMES[d]} on={d === value} onPress={() => onChange(d)} />
+      ))}
+    </View>
+  );
+}
+
+export type Place = Pick<Settings, 'locationMode' | 'manualCity'> & { coordinates?: Location };
+
+// GPS, or country + city from the bundled list if location is refused [D18].
+export function LocationField({ value, onChange }: { value: Place; onChange: (p: Place) => void }) {
+  const [msg, setMsg] = useState('');
+  const [country, setCountry] = useState<string>();
+  const [picking, setPicking] = useState(false);
+  const where =
+    value.locationMode === 'manual' && value.manualCity
+      ? value.manualCity
+      : value.coordinates
+        ? `GPS ${value.coordinates.latitude.toFixed(3)}, ${value.coordinates.longitude.toFixed(3)}`
+        : 'Not set';
+  return (
+    <View style={{ gap: 8 }}>
+      <Text style={s.text}>Location: {where}</Text>
+      <Btn
+        title="Use my location"
+        onPress={async () => {
+          setMsg('Finding you…');
+          const loc = await gpsLocation().catch(() => undefined);
+          if (loc) onChange({ locationMode: 'gps', coordinates: loc });
+          setMsg(loc ? '' : 'Location is off or not available. Pick your city instead.');
+          if (!loc) setPicking(true);
+        }}
+      />
+      <Btn title="Pick my city" onPress={() => setPicking(!picking)} />
+      {!!msg && <Text style={s.note}>{msg}</Text>}
+      {picking && (
+        <View style={s.row}>
+          {(country ? citiesOf(country) : COUNTRIES).map((name) => (
+            <Chip
+              key={name}
+              label={name}
+              on={false}
+              onPress={() => {
+                if (!country) return setCountry(name);
+                const picked = cityLocation(country, name)!;
+                onChange({ locationMode: 'manual', ...picked });
+                setPicking(false);
+                setCountry(undefined);
+              }}
+            />
+          ))}
+          {country && <Chip label="‹ Countries" on={false} onPress={() => setCountry(undefined)} />}
+        </View>
+      )}
+    </View>
+  );
+}
+
+const METHODS: [PrayerMethod, string][] = [
+  ['MuslimWorldLeague', 'Muslim World League'],
+  ['UmmAlQura', 'Umm al-Qura (Makkah)'],
+  ['Egyptian', 'Egyptian'],
+  ['Karachi', 'Karachi'],
+  ['Dubai', 'Dubai'],
+  ['Kuwait', 'Kuwait'],
+  ['Qatar', 'Qatar'],
+  ['Turkey', 'Turkey'],
+  ['Tehran', 'Tehran'],
+  ['Singapore', 'Singapore'],
+  ['NorthAmerica', 'North America (ISNA)'],
+  ['MoonsightingCommittee', 'Moonsighting Committee'],
+];
+
+const hhmm = (d: Date) => d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+
+// Today's times for the chosen method, so I can compare with my mosque [D43].
+export function MethodChoice({ value, location, onChange }: { value: PrayerMethod; location?: Location; onChange: (m: PrayerMethod) => void }) {
+  const t = location && prayerTimes(localDate(new Date(), systemClock.timeZone), location, value);
+  return (
+    <View style={{ gap: 8 }}>
+      <View style={s.row}>
+        {METHODS.map(([m, label]) => (
+          <Chip key={m} label={label} on={m === value} onPress={() => onChange(m)} />
+        ))}
+      </View>
+      {t && (
+        <Text style={s.note}>
+          Today: Fajr {hhmm(t.fajr)} · Dhuhr {hhmm(t.dhuhr)} · Asr {hhmm(t.asr)} · Maghrib {hhmm(t.maghrib)} · Isha {hhmm(t.isha)}
+        </Text>
+      )}
+    </View>
+  );
+}
+
+// Tap to hear and choose [S6].
+export function SoundChoice({ value, sounds, onChange }: { value: string; sounds: Sound[]; onChange: (id: string) => void }) {
+  return (
+    <View style={s.row}>
+      {sounds.map((snd) => (
+        <Chip
+          key={snd.id}
+          label={snd.name}
+          on={snd.id === value}
+          onPress={() => {
+            onChange(snd.id);
+            previewSound(snd);
+          }}
+        />
+      ))}
+    </View>
+  );
+}
