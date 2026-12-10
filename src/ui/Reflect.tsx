@@ -1,6 +1,7 @@
 import { setAudioModeAsync } from 'expo-audio';
+import { Check, Moon, X } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
-import { Alert, Animated, Pressable, ScrollView, Text, TextInput, useWindowDimensions, Vibration, View } from 'react-native';
+import { Animated, Pressable, ScrollView, Text, TextInput, useWindowDimensions, Vibration, View } from 'react-native';
 import { refresh } from '../adapters/refresh';
 import { previewSound } from '../adapters/sounds';
 import { systemClock } from '../adapters/systemClock';
@@ -33,11 +34,13 @@ import {
 } from '../core/reflect';
 import type { BadgeAward } from '../core/repository';
 import { CELEBRATION_SOUND } from '../core/sounds';
+import { weeklyStats } from '../core/stats';
 import { repo } from './db';
-import { Btn, Chip, hhmm, TimeField } from './fields';
-import { C, s } from './theme';
-import { dayTitle, slotOf } from './Today';
-import { openDatesNow, StatsCard } from './Week';
+import { hhmm } from './fields';
+import { addMin, Btn, Chip, ErrorText, Group, Kicker, Row, SlotPicker, Tag } from './kit';
+import { C, R, s } from './theme';
+import { dayTitle, HighlightCard, slotOf, WeekStrip } from './Today';
+import { Jar, openDatesNow } from './Week';
 
 const reflectCtx = (): ReflectContext => {
   const st = repo.settings()!;
@@ -64,25 +67,28 @@ export function pastCelebrations(): BadgeAward[] {
   return toCelebrate().filter((a) => a.earnedOn < current);
 }
 
+const STEPS = ['skipped', 'move', 'highlight', 'focus', 'qiyam', 'tomorrow', 'review'];
 const TITLES: Record<string, string> = {
-  skipped: 'Skipped and missed',
+  skipped: 'What slipped?',
   move: 'Move to tomorrow?',
-  highlight: 'Did you do your Highlight?',
+  highlight: 'Did you do it?',
   focus: 'How was your focus?',
   qiyam: 'Qiyam last night',
   tomorrow: "Tomorrow's Highlight",
-  review: 'Weekly review',
+  review: 'Your week',
 };
+const cap = (w: string) => w[0].toUpperCase() + w.slice(1);
 
-// Evening Reflect [S46-S48, S80, S83, D21]: one short flow, nothing saved until Finish.
+// Evening Reflect [S46-S48, S80, S83, D21], F25-F33: one short flow, nothing saved until Finish.
 export default function Reflect({ onClose }: { onClose: () => void }) {
   const [draft, setDraft] = useState<ReflectDraft | string>(() => startReflect(repo, reflectCtx()));
+  const [error, setError] = useState('');
   if (typeof draft === 'string')
     return (
-      <View style={s.screen}>
-        <Text style={s.h1}>Reflect</Text>
-        <Text style={s.text}>{draft}</Text>
-        <Btn title="Close" onPress={onClose} />
+      <View style={[s.screen, { flex: 1 }]}>
+        <Text style={s.title}>Reflect</Text>
+        <Text style={[s.body, { color: C.muted }]}>{draft}</Text>
+        <Btn title="Close" kind="purple" onPress={onClose} />
       </View>
     );
   if (draft.step === 'celebrate')
@@ -95,32 +101,44 @@ export default function Reflect({ onClose }: { onClose: () => void }) {
         }}
       />
     );
+  if (draft.step === 'done') return <DayClosed onClose={onClose} />;
 
   const ctx = reflectCtx();
-  const go = (r: ReflectDraft | string) => (typeof r === 'string' ? Alert.alert(r) : setDraft(r));
-  const finish = () => {
-    const r = finishReflect(draft, ctx, repo, { newBadges: toCelebrate, refresh: () => void refresh(repo) });
-    if (typeof r === 'string') return Alert.alert(r);
-    if (r.step === 'done') return onClose();
+  const go = (r: ReflectDraft | string) => {
+    if (typeof r === 'string') return setError(r);
+    setError('');
     setDraft(r);
   };
+  const finish = () => go(finishReflect(draft, ctx, repo, { newBadges: toCelebrate, refresh: () => void refresh(repo) }));
+  const at = STEPS.indexOf(draft.step);
 
   return (
-    <ScrollView contentContainerStyle={s.screen} keyboardShouldPersistTaps="handled">
-      <View style={[s.row, { justifyContent: 'space-between' }]}>
-        <Text style={[s.kicker, { color: C.purple }]}>🌙 Reflect · {dayTitle(draft.date)}</Text>
-        <Pressable accessibilityRole="button" accessibilityLabel="Close without saving" onPress={onClose}>
-          <Text style={{ color: C.muted, fontSize: 20 }}>✕</Text>
-        </Pressable>
+    <View style={{ flex: 1, backgroundColor: C.bg }}>
+      <ScrollView contentContainerStyle={[s.screen, { paddingBottom: 24 }]} keyboardShouldPersistTaps="handled">
+        <View style={[s.row, { justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'nowrap' }]}>
+          <View style={{ flex: 1, gap: 2 }}>
+            <View style={[s.row, { gap: 6 }]}>
+              <Moon size={13} color={C.purple} />
+              <Kicker color={C.purple}>{`Reflect · ${dayTitle(draft.date)}`}</Kicker>
+            </View>
+            <Text style={s.title}>{TITLES[draft.step]}</Text>
+          </View>
+          <Pressable accessibilityRole="button" accessibilityLabel="Close without saving" onPress={onClose} style={{ backgroundColor: C.s1, borderRadius: 999, padding: 8 }}>
+            <X size={18} color={C.muted} />
+          </Pressable>
+        </View>
+        <View style={{ flexDirection: 'row', gap: 6 }}>
+          {STEPS.map((st, i) => (
+            <View key={st} style={{ flex: 1, height: 4, borderRadius: 2, backgroundColor: i <= at ? C.purple : C.s2 }} />
+          ))}
+        </View>
+        <Step draft={draft} ctx={ctx} set={go} />
+      </ScrollView>
+      <View style={{ paddingHorizontal: 16, paddingBottom: 40, gap: 8 }}>
+        <ErrorText>{error}</ErrorText>
+        {isLast(draft, ctx) ? <Btn title="Finish" kind="purple" onPress={finish} /> : <Btn title="Next" kind="purple" onPress={() => go(next(draft, ctx, repo))} />}
       </View>
-      <Text style={s.h1}>{TITLES[draft.step]}</Text>
-      <Step draft={draft} ctx={ctx} set={go} />
-      {isLast(draft, ctx) ? (
-        <Btn title="Finish" kind="primary" onPress={finish} />
-      ) : (
-        <Btn title="Next →" kind="primary" onPress={() => go(next(draft, ctx, repo))} />
-      )}
-    </ScrollView>
+    </View>
   );
 }
 
@@ -147,18 +165,19 @@ function Step(p: StepProps) {
   }
 }
 
-// 1. A one-tap reason for each, "other" with a note [D20, D51].
+// F25 RF-1: a one-tap reason for each, "other" with a note [D20, D51].
 function SkippedStep({ draft, set }: StepProps) {
   return (
     <>
       {toExplain(draft).map((i) => (
-        <View key={i.id} style={s.card}>
-          <Text style={s.text}>
-            {i.title} <Text style={{ color: i.outcome === 'missed' ? C.danger : C.muted }}>· {i.outcome}</Text>
-          </Text>
+        <View key={i.id} style={[s.card, { gap: 10 }]}>
+          <View style={[s.row, { justifyContent: 'space-between' }]}>
+            <Text style={[s.headline, { fontSize: 15 }]}>{i.title}</Text>
+            <Tag kind={i.outcome === 'missed' ? 'missed' : 'skipped'} label={cap(i.outcome)} />
+          </View>
           <View style={s.row}>
             {SKIP_REASONS.map((r) => (
-              <Chip key={r} label={r} on={i.skipReason === r} onPress={() => set(setReason(draft, i.id, r, i.skipNote))} />
+              <Chip key={r} label={cap(r)} color={C.purple} on={i.skipReason === r} onPress={() => set(setReason(draft, i.id, r, i.skipNote))} />
             ))}
           </View>
           {i.skipReason === 'other' && (
@@ -177,54 +196,80 @@ function SkippedStep({ draft, set }: StepProps) {
   );
 }
 
-// 2. Moving is my choice; nothing moves by itself [D20].
+// F26 RF-2: moving is my choice; nothing moves by itself [D20].
 function MoveStep({ draft, set }: StepProps) {
   return (
     <>
-      <Text style={s.note}>Moved tasks wait in tomorrow&apos;s unscheduled area until you give them a time.</Text>
-      {movable(draft).map((i) => (
-        <Chip
-          key={i.id}
-          label={`${draft.moveIds.includes(i.id) ? '→ ' : ''}${i.title} · ${i.outcome}${i.moveCount ? ` · moved ${i.moveCount}×` : ''}`}
-          on={draft.moveIds.includes(i.id)}
-          onPress={() => set(toggleMove(draft, i.id))}
-        />
-      ))}
+      <Group style={{ backgroundColor: C.s1 }}>
+        {movable(draft).map((i) => {
+          const on = draft.moveIds.includes(i.id);
+          return (
+            <Row
+              key={i.id}
+              label={`${i.title}${i.outcome === 'partly' ? ' · partly' : ''}${i.moveCount ? ` · moved ${i.moveCount}x` : ''}`}
+              onPress={() => set(toggleMove(draft, i.id))}
+              right={
+                <View style={[s.row, { gap: 4 }]}>
+                  {on && <Check size={14} color={C.gold} />}
+                  <Text style={{ color: on ? C.gold : C.muted, fontSize: 14 }}>{on ? 'Move' : 'Leave'}</Text>
+                </View>
+              }
+            />
+          );
+        })}
+      </Group>
+      <Text style={[s.body, { color: C.muted }]}>Moved tasks wait in tomorrow&apos;s Unscheduled until you give them a time.</Text>
     </>
   );
 }
 
-// 3. yes / partly / no [D27]
+// F27 RF-3: a big three-way answer; only "Yes" counts for the streak [D27].
 function HighlightStep({ draft, set }: StepProps) {
   const h = highlightOf(draft.plan)!;
   const answer = { done: 'yes', partly: 'partly', skipped: 'no' }[h.outcome as string];
   return (
     <>
-      <View style={[s.card, { borderWidth: 1, borderColor: C.gold }]}>
-        <Text style={{ color: C.gold, fontSize: 12, letterSpacing: 1 }}>★ HIGHLIGHT</Text>
-        <Text style={{ color: C.text, fontSize: 17, fontWeight: '700' }}>{h.title}</Text>
-      </View>
-      <View style={s.row}>
-        {(['yes', 'partly', 'no'] as const).map((a) => (
-          <Chip key={a} label={a} on={answer === a} onPress={() => set(rateHighlight(draft, a))} />
-        ))}
-      </View>
+      <HighlightCard item={h} />
+      {(['yes', 'partly', 'no'] as const).map((a) => (
+        <Pressable
+          key={a}
+          accessibilityRole="button"
+          accessibilityState={{ selected: answer === a }}
+          onPress={() => set(rateHighlight(draft, a))}
+          style={{ backgroundColor: C.s2, borderRadius: R.button, paddingVertical: 14, alignItems: 'center', flexDirection: 'row', justifyContent: 'center', gap: 6, borderWidth: 1.5, borderColor: answer === a ? C.green : C.s2 }}
+        >
+          {answer === a && <Check size={16} color={C.text} />}
+          <Text style={[s.headline, { fontSize: 15 }]}>{cap(a)}</Text>
+        </Pressable>
+      ))}
     </>
   );
 }
 
-// 4. Focus 1-5 and an optional one-line note
+// F28 RF-4: focus 1-5 as big circles and an optional one-line note.
 function FocusStep({ draft, set }: StepProps) {
   const [note, setNote] = useState(draft.note);
   return (
     <>
-      <View style={s.row}>
+      <View style={[s.row, { justifyContent: 'space-between' }]}>
         {([1, 2, 3, 4, 5] as const).map((f) => (
-          <Chip key={f} label={String(f)} on={draft.focus === f} onPress={() => set(setFocus(draft, f, note))} />
+          <Pressable
+            key={f}
+            accessibilityRole="button"
+            accessibilityState={{ selected: draft.focus === f }}
+            onPress={() => set(setFocus(draft, f, note))}
+            style={{ width: 52, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center', backgroundColor: draft.focus === f ? C.purple : C.s2 }}
+          >
+            <Text style={{ color: draft.focus === f ? '#ffffff' : C.muted, fontSize: 18, fontWeight: '700' }}>{f}</Text>
+          </Pressable>
         ))}
       </View>
+      <View style={[s.row, { justifyContent: 'space-between', marginTop: -4 }]}>
+        <Text style={s.caption}>scattered</Text>
+        <Text style={s.caption}>deep</Text>
+      </View>
       <TextInput
-        style={s.input}
+        style={[s.input, { backgroundColor: C.s1 }]}
         value={note}
         onChangeText={setNote}
         onEndEditing={() => draft.focus && set(setFocus(draft, draft.focus, note))}
@@ -237,7 +282,7 @@ function FocusStep({ draft, set }: StepProps) {
   );
 }
 
-// 5. Recorded, never planned: pick from the library or type it, optional minutes [S83, D59].
+// F29 RF-5: recorded, never planned: pick from the library or type it, optional minutes [S83, D59].
 function QiyamStep({ draft, set }: StepProps) {
   const [title, setTitle] = useState('');
   const [activityId, setActivityId] = useState<string>();
@@ -253,23 +298,29 @@ function QiyamStep({ draft, set }: StepProps) {
   };
   return (
     <>
-      <Text style={s.note}>Between midnight and Fajr before {dayTitle(draft.date)}. No streaks, no pressure.</Text>
-      {draft.qiyam.map((q) => (
-        <View key={q.id} style={[s.card, s.row, { justifyContent: 'space-between' }]}>
-          <Text style={s.text}>
-            {q.title}
-            {q.minutes ? ` · ${q.minutes} min` : ''}
-          </Text>
-          <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${q.title}`} onPress={() => set(removeQiyam(draft, q.id))}>
-            <Text style={{ color: C.muted }}>✕</Text>
-          </Pressable>
-        </View>
-      ))}
+      <Text style={[s.body, { color: C.muted }]}>Between midnight and Fajr. No streaks, no pressure.</Text>
+      {draft.qiyam.length > 0 && (
+        <Group style={{ backgroundColor: C.s1 }}>
+          {draft.qiyam.map((q) => (
+            <Row
+              key={q.id}
+              label={q.title}
+              value={q.minutes ? `${q.minutes} min` : undefined}
+              right={
+                <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${q.title}`} onPress={() => set(removeQiyam(draft, q.id))}>
+                  <X size={16} color={C.muted} />
+                </Pressable>
+              }
+            />
+          ))}
+        </Group>
+      )}
       <View style={s.row}>
         {liveActivities(repo.library()!).map((a) => (
           <Chip
             key={a.id}
             label={a.name}
+            color={C.purple}
             on={activityId === a.id}
             onPress={() => {
               setActivityId(a.id);
@@ -278,59 +329,52 @@ function QiyamStep({ draft, set }: StepProps) {
           />
         ))}
       </View>
-      <TextInput
-        style={s.input}
-        value={title}
-        onChangeText={(t) => {
-          setTitle(t);
-          setActivityId(undefined);
-        }}
-        placeholder="or type what you did"
-        placeholderTextColor={C.muted}
-        accessibilityLabel="Qiyam activity"
-      />
-      <TextInput
-        style={s.input}
-        value={minutes}
-        onChangeText={setMinutes}
-        keyboardType="number-pad"
-        placeholder="Minutes (optional)"
-        placeholderTextColor={C.muted}
-        accessibilityLabel="Minutes"
-      />
-      <Btn title="+ Add" onPress={add} />
-      <Chip label="Nothing happened" on={draft.qiyamNothing} onPress={() => set(qiyamNothing(draft))} />
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        <TextInput
+          style={[s.input, { flex: 2, backgroundColor: C.s1 }]}
+          value={title}
+          onChangeText={(t) => {
+            setTitle(t);
+            setActivityId(undefined);
+          }}
+          placeholder="or type what you did"
+          placeholderTextColor={C.muted}
+          accessibilityLabel="Qiyam activity"
+        />
+        <TextInput style={[s.input, { flex: 1, backgroundColor: C.s1 }]} value={minutes} onChangeText={setMinutes} keyboardType="number-pad" placeholder="Min" placeholderTextColor={C.muted} accessibilityLabel="Minutes" />
+      </View>
+      {!!title && <Btn small title="+ Add" onPress={add} />}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ selected: draft.qiyamNothing }}
+        onPress={() => set(qiyamNothing(draft))}
+        style={{ backgroundColor: C.s2, borderRadius: R.button, paddingVertical: 14, alignItems: 'center', borderWidth: 1.5, borderColor: draft.qiyamNothing ? C.purple : C.s2 }}
+      >
+        <Text style={[s.headline, { fontSize: 15 }]}>Nothing happened</Text>
+      </Pressable>
     </>
   );
 }
 
-// 6. A task from tomorrow's plan or a new one, with its slot [D24].
+// F30 RF-6: a task from tomorrow's plan or a new one, then a slot (D79). Skippable: Plan picks it tomorrow (F8) [D24].
 function TomorrowStep({ draft, ctx, set }: StepProps) {
   const tomorrow = draft.tomorrow!;
   const current = highlightOf(tomorrow);
   const [pickId, setPickId] = useState<string>();
   const [title, setTitle] = useState('');
   const [start, setStart] = useState('');
-  const [end, setEnd] = useState('');
-  const [prefill, setPrefill] = useState(0);
-  const valid = /^\d\d:\d\d$/;
-  const save = () => {
-    if (!valid.test(start) || !valid.test(end)) return Alert.alert('Set a start and end time.');
-    const slot = slotOf(tomorrow.date, start, end);
-    set(pickTomorrowHighlight(draft, ctx, pickId ? { itemId: pickId, ...slot } : { title, ...slot }));
+  const [length, setLength] = useState(60);
+  // Applied as soon as it has a name and a start.
+  const apply = (p: { pickId?: string; title: string; start: string; length: number }) => {
+    if ((!p.pickId && !p.title.trim()) || !p.start) return;
+    const slot = slotOf(tomorrow.date, p.start, addMin(p.start, p.length));
+    set(pickTomorrowHighlight(draft, ctx, p.pickId ? { itemId: p.pickId, ...slot } : { title: p.title, ...slot }));
   };
+  const state = { pickId, title, start, length };
   return (
     <>
-      {current && (
-        <View style={[s.card, { borderWidth: 1, borderColor: C.gold }]}>
-          <Text style={{ color: C.gold, fontSize: 12, letterSpacing: 1 }}>★ {dayTitle(tomorrow.date).toUpperCase()}</Text>
-          <Text style={{ color: C.text, fontSize: 17, fontWeight: '700' }}>{current.title}</Text>
-          <Text style={s.note}>
-            {hhmm(current.plannedStart!)} – {hhmm(current.plannedEnd!)}
-          </Text>
-        </View>
-      )}
-      <Text style={s.text}>Pick a task</Text>
+      {current && <HighlightCard item={current} />}
+      <Kicker>From tomorrow&apos;s plan</Kicker>
       <View style={s.row}>
         {tomorrow.items
           .filter((i) => !i.isHighlight)
@@ -338,55 +382,123 @@ function TomorrowStep({ draft, ctx, set }: StepProps) {
             <Chip
               key={i.id}
               label={i.title}
+              color={C.purple}
               on={pickId === i.id}
               onPress={() => {
+                const st = i.plannedStart ? hhmm(i.plannedStart) : start;
+                const len = i.plannedStart ? Math.round((+i.plannedEnd! - +i.plannedStart) / 60_000) : length;
                 setPickId(i.id);
-                setTitle(i.title);
-                if (i.plannedStart) {
-                  setStart(hhmm(i.plannedStart));
-                  setEnd(hhmm(i.plannedEnd!));
-                  setPrefill((n) => n + 1);
-                }
+                setTitle('');
+                setStart(st);
+                setLength(len);
+                apply({ pickId: i.id, title: '', start: st, length: len });
               }}
             />
           ))}
       </View>
       <TextInput
-        style={s.input}
+        style={[s.input, { backgroundColor: C.s1 }]}
         value={title}
         onChangeText={(t) => {
           setTitle(t);
           setPickId(undefined);
         }}
+        onEndEditing={() => apply({ ...state, pickId: undefined })}
         placeholder="or: what matters most tomorrow?"
         placeholderTextColor={C.muted}
         accessibilityLabel="Tomorrow's Highlight"
       />
-      <TimeField key={`s${prefill}`} label="From" value={start} onChange={setStart} />
-      <TimeField key={`e${prefill}`} label="To" value={end} onChange={setEnd} />
-      <Btn title={current ? 'Change Highlight' : 'Set Highlight'} onPress={save} />
-      {!current && <Text style={s.note}>You can also skip this and pick it on the Plan tab tomorrow.</Text>}
+      <SlotPicker
+        start={start}
+        length={length}
+        accent={C.purple}
+        suggest="09:00"
+        onChange={(st, len) => {
+          setStart(st);
+          setLength(len);
+          apply({ ...state, start: st, length: len });
+        }}
+      />
+      <Text style={s.caption}>You can also pick it on the Plan tab tomorrow.</Text>
     </>
   );
 }
 
-// 7. The most recent Sat-Fri week, or this week on Friday [S51, S53, D22, D35].
+// F31 RF-7: the most recent Sat-Fri week, or this week on Friday; same numbers as Week [S51, S53, D22, D35].
 function ReviewStep({ draft }: StepProps) {
   const ws = reviewWeekStart(draft.date);
   const fri = addDays(ws, 6);
   const plans = repo.plans(ws, fri).map((p) => (p.date === draft.date ? draft.plan : p));
   const qiyam = [...repo.qiyam(ws, fri).filter((q) => q.planDate !== draft.date), ...draft.qiyam];
+  const st = weeklyStats({ weekStart: ws, until: fri, openDates: [], plans, qiyam, rest: new Set(repo.restDays()) });
+  const hours = (m: number) => (m < 60 ? `${m}m` : `${Math.round(m / 60)}h`);
+  const reasons = Object.entries(st.skipsByReason).sort((a, b) => b[1] - a[1]);
+  const top = Math.max(1, ...reasons.map(([, n]) => n));
+  const line = (label: string, value: string) => (
+    <View style={[s.row, { justifyContent: 'space-between' }]}>
+      <Text style={[s.body, { fontSize: 16 }]}>{label}</Text>
+      <Text style={[s.body, { fontSize: 16, fontWeight: '700' }]}>{value}</Text>
+    </View>
+  );
   return (
     <>
-      <StatsCard weekStart={ws} until={fri} openDates={[]} plans={plans} qiyam={qiyam} />
-      <Text style={s.note}>Adjust next week&apos;s templates in Templates.</Text>
+      <View style={s.card}>
+        {line('Highlights done', `${st.highlightHits} / ${st.highlightDays}`)}
+        {line('Planned vs actual', `${hours(st.plannedMin)} / ${hours(st.actualMin)}`)}
+        {line('Qiyam', `${st.qiyamNights} of 7 nights`)}
+      </View>
+      {reasons.length > 0 && (
+        <View style={s.card}>
+          <Kicker>Skips by reason</Kicker>
+          {reasons.map(([r, n]) => (
+            <View key={r} style={[s.row, { flexWrap: 'nowrap' }]}>
+              <Text style={[s.body, { width: 100 }]}>{cap(r)}</Text>
+              <View style={{ flex: 1, height: 6, borderRadius: 3, backgroundColor: C.s2, overflow: 'hidden' }}>
+                <View style={{ width: `${(n / top) * 100}%`, height: 6, backgroundColor: C.orange }} />
+              </View>
+              <Text style={[s.body, { width: 24, textAlign: 'right' }]}>{n}</Text>
+            </View>
+          ))}
+        </View>
+      )}
+      {st.mostSkipped.length > 0 && (
+        <View style={s.card}>
+          <Kicker>Most skipped</Kicker>
+          <Text style={s.body}>{st.mostSkipped.slice(0, 3).map((m) => `${m.title} ${m.count}x`).join(', ')}</Text>
+        </View>
+      )}
+      {st.movedOften.length > 0 && (
+        <View style={s.card}>
+          <Kicker>Moved 3+ times</Kicker>
+          <Text style={[s.body, { fontSize: 15 }]}>{st.movedOften.map((m) => m.title).join(', ')}</Text>
+        </View>
+      )}
+      <Text style={s.caption}>Adjust next week&apos;s templates in Templates.</Text>
     </>
   );
 }
 
-const CONFETTI = ['#e8b931', '#f5873a', '#8b7cf6', '#4cc38a', '#e5484d'];
+// F33 RF-9: the closing screen: streaks updated, tomorrow is ready.
+function DayClosed({ onClose }: { onClose: () => void }) {
+  const now = new Date();
+  return (
+    <View style={{ flex: 1, backgroundColor: C.bg, padding: 16, paddingBottom: 40 }}>
+      <View style={{ flex: 1, justifyContent: 'center', gap: 10 }}>
+        <View style={{ alignItems: 'center', gap: 8, marginBottom: 16 }}>
+          <Moon size={22} color={C.text} />
+          <Text style={[s.title, { fontSize: 30 }]}>Day closed</Text>
+          <Text style={[s.body, { color: C.muted, textAlign: 'center' }]}>Tomorrow is planned and its alerts are set.</Text>
+        </View>
+        <WeekStrip today={localDate(now, systemClock.timeZone)} now={now} onTomorrow={() => undefined} />
+      </View>
+      <Btn title="Done" kind="purple" onPress={onClose} />
+    </View>
+  );
+}
 
-// 2A full-screen celebration: confetti, a big medal and C2, one tap to continue [S49, S50, D32, D47].
+const CONFETTI = [C.gold, C.orange, C.purple, C.green, C.red];
+
+// F32 RF-8, 2A full-screen celebration: confetti, a big medal and C2, one tap to continue [S49, S50, D32, D44, D47].
 export function Celebration({ awards, onDone }: { awards: BadgeAward[]; onDone: () => void }) {
   const [index, setIndex] = useState(0);
   const { width, height } = useWindowDimensions();
@@ -425,16 +537,13 @@ export function Celebration({ awards, onDone }: { awards: BadgeAward[]; onDone: 
         />
       ))}
       <Text style={[s.kicker, { letterSpacing: 3 }]}>New badge</Text>
-      <View
-        accessibilityLabel="Gold medal"
-        style={{ width: 160, height: 160, borderRadius: 80, backgroundColor: C.gold, borderWidth: 6, borderColor: '#8a6a12', alignItems: 'center', justifyContent: 'center' }}
-      >
-        <Text style={{ fontSize: 72 }}>🏅</Text>
+      <View accessibilityLabel="Gold medal">
+        <Jar b={{ ...badge, progress: 1, earned: true }} size={140} />
       </View>
       <Text style={{ color: C.text, fontSize: 26, fontWeight: '700', textAlign: 'center' }}>{badge.name}</Text>
-      <Text style={[s.note, { textAlign: 'center', fontSize: 15 }]}>{badge.rule}</Text>
-      <View style={{ position: 'absolute', left: 24, right: 24, bottom: 48 }}>
-        <Btn title={last ? 'Nice — tomorrow’s plan →' : 'Nice — next →'} kind="primary" onPress={() => (last ? onDone() : setIndex(index + 1))} />
+      <Text style={[s.body, { color: C.muted, textAlign: 'center' }]}>{badge.rule}</Text>
+      <View style={{ position: 'absolute', left: 16, right: 16, bottom: 40 }}>
+        <Btn title={last ? "See tomorrow's plan" : 'Next'} kind="primary" onPress={() => (last ? onDone() : setIndex(index + 1))} />
       </View>
     </View>
   );

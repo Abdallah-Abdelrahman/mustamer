@@ -1,5 +1,6 @@
+import { AlarmClock, Flame, Medal, Moon, Repeat, Sparkles, Sunrise, Trophy, Zap, type LucideIcon } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
-import { AccessibilityInfo, Alert, Animated, Pressable, ScrollView, Text, View } from 'react-native';
+import { AccessibilityInfo, Animated, Pressable, ScrollView, Text, View } from 'react-native';
 import { refresh } from '../adapters/refresh';
 import { systemClock } from '../adapters/systemClock';
 import { badges, BADGES, loadHistory, type BadgeStatus } from '../core/badges';
@@ -10,8 +11,8 @@ import { dueReview, firstDay, reviewCounts, reviewWeekStart } from '../core/refl
 import type { QiyamEntry } from '../core/repository';
 import { weeklyStats } from '../core/stats';
 import { repo } from './db';
-import { Btn } from './fields';
-import { C, s } from './theme';
+import { Btn, Header, Sheet } from './kit';
+import { C, R, s } from './theme';
 import { dayTitle } from './Today';
 
 // Today, and yesterday until Fajr while its Reflect is open: never counted as a miss yet.
@@ -33,47 +34,60 @@ export function pendingReview(): PlanDate | undefined {
   return due && reviewCounts(due, firstDay(repo)) ? due : undefined;
 }
 
-// The D22 numbers for one Sat-Fri week [S53].
+// "Sat 5 to Fri 11 Dec"
+export const weekRange = (ws: PlanDate) => `${dayTitle(ws).replace(/ \w+$/, '')} to ${dayTitle(addDays(ws, 6))}`;
+const hours = (min: number) => (min < 60 ? `${min}m` : `${Math.round(min / 60)}h`);
+
+// F34: the D22 numbers for one Sat-Fri week [S53]. The three headline rows, then the details that have something.
 export function StatsCard(p: { weekStart: PlanDate; until: PlanDate; openDates: PlanDate[]; plans: DayPlan[]; qiyam: QiyamEntry[] }) {
   const st = weeklyStats({ ...p, rest: new Set(repo.restDays()) });
-  const line = (label: string, value: string) => (
-    <Text style={s.text} key={label}>
-      <Text style={{ color: C.muted }}>{label}: </Text>
-      {value}
-    </Text>
+  const items = p.plans.filter((d) => d.date <= p.until && !p.openDates.includes(d.date)).flatMap((d) => d.items);
+  const count = (o: string) => items.filter((i) => i.outcome === o).length;
+  const big = (label: string, value: string) => (
+    <View key={label} style={[s.row, { justifyContent: 'space-between' }]}>
+      <Text style={[s.body, { fontSize: 17 }]}>{label}</Text>
+      <Text style={[s.body, { fontSize: 17, fontWeight: '700' }]}>{value}</Text>
+    </View>
   );
-  const reasons = Object.entries(st.skipsByReason).map(([r, n]) => `${r} ${n}`).join(', ');
-  return (
-    <View style={s.card}>
-      <Text style={s.kicker}>
-        {dayTitle(p.weekStart)} – {dayTitle(addDays(p.weekStart, 6))}
+  const small = (label: string, value: string) =>
+    value ? (
+      <Text key={label} style={s.caption}>
+        {label}: {value}
       </Text>
-      {line('Highlight', `${st.highlightHits} of ${st.highlightDays} days`)}
-      {line('Planned vs actual', `${st.plannedMin} min vs ${st.actualMin} min`)}
-      {line('Skips by reason', reasons || 'none')}
-      {line('Most skipped', st.mostSkipped.slice(0, 3).map((m) => `${m.title} ×${m.count}`).join(', ') || 'none')}
-      {line('Moved 3+ times', st.movedOften.map((m) => `${m.title} (${m.moveCount}×)`).join(', ') || 'none')}
-      {line('Qiyam', `${st.qiyamNights} of 7 nights${st.qiyamMinutes.length ? ' · ' + st.qiyamMinutes.map((q) => `${q.title} ${q.minutes} min`).join(', ') : ''}`)}
+    ) : null;
+  return (
+    <View style={[s.card, { padding: 16, gap: 10 }]}>
+      {big('Highlights', `${st.highlightHits} / ${st.highlightDays}`)}
+      {big('Planned vs actual', `${hours(st.plannedMin)} / ${hours(st.actualMin)}`)}
+      {big('Skipped · missed', `${count('skipped')} · ${count('missed')}`)}
+      {small('Skips by reason', Object.entries(st.skipsByReason).map(([r, n]) => `${r} ${n}`).join(', '))}
+      {small('Most skipped', st.mostSkipped.slice(0, 3).map((m) => `${m.title} ${m.count}x`).join(', '))}
+      {small('Moved 3 or more times', st.movedOften.map((m) => `${m.title} ${m.moveCount}x`).join(', '))}
+      {small('Qiyam', st.qiyamNights ? `${st.qiyamNights} of 7 nights${st.qiyamMinutes.length ? ` · ${st.qiyamMinutes.map((q) => `${q.title} ${q.minutes} min`).join(', ')}` : ''}` : '')}
     </View>
   );
 }
 
-const ICON: Record<string, string> = {
-  'first-full-week': '🏅',
-  'highlight-7': '🔥',
-  'highlight-30': '🔥',
-  'highlight-100': '💯',
-  'reflect-30': '🌙',
-  'zero-skip': '✨',
-  'fajr-7': '🌅',
-  comeback: '🔁',
-  'focus-5': '⚡',
-  'on-time-50': '⏱',
+const ICON: Record<string, LucideIcon> = {
+  'first-full-week': Medal,
+  'highlight-7': Flame,
+  'highlight-30': Flame,
+  'highlight-100': Trophy,
+  'reflect-30': Moon,
+  'zero-skip': Sparkles,
+  'fajr-7': Sunrise,
+  comeback: Repeat,
+  'focus-5': Zap,
+  'on-time-50': AlarmClock,
 };
 
-// Week tab [S51-S56]: this week's numbers so far, a waiting review, and the jar grid.
+const label = (b: BadgeStatus) => `${Math.round(b.progress * b.target)}/${b.target}`;
+
+// F34 WK-1, F35 WK-2: this week's numbers so far, a waiting review on top, and the jar grid [S51-S56].
 export default function Week({ onSettings }: { onSettings: () => void }) {
   const [, bump] = useState(0);
+  const [reviewing, setReviewing] = useState(false);
+  const [detail, setDetail] = useState<BadgeStatus>();
   const now = new Date();
   const today = localDate(now, systemClock.timeZone);
   const ws = weekStart(today);
@@ -81,56 +95,118 @@ export default function Week({ onSettings }: { onSettings: () => void }) {
   const review = pendingReview();
   const h = loadHistory(repo, repo.library()!, today, open);
   const statuses: BadgeStatus[] = h ? badges(h, repo.badges()) : BADGES.map((b) => ({ ...b, progress: 0, earned: false }));
+  const rws = review && reviewWeekStart(review);
 
   return (
-    <ScrollView contentContainerStyle={s.screen}>
-      <View style={[s.row, { justifyContent: 'space-between' }]}>
-        <View>
-          <Text style={s.kicker}>Weekly review · Badges · {statuses.filter((b) => b.earned).length} earned</Text>
-          <Text style={s.h1}>This week</Text>
-        </View>
-        <Pressable accessibilityRole="button" accessibilityLabel="Settings" onPress={onSettings} style={{ backgroundColor: C.card, borderRadius: 20, padding: 10 }}>
-          <Text style={{ color: C.text, fontSize: 18 }}>⚙</Text>
-        </Pressable>
-      </View>
+    <ScrollView style={{ backgroundColor: C.bg }} contentContainerStyle={s.screen}>
+      <Header kicker={weekRange(ws)} title="This week" onSettings={onSettings} />
 
-      {review && (
-        // A review day without its review is offered here, with its own reminder [D35].
-        <View style={{ gap: 8 }}>
-          <Text style={[s.h2, { color: C.purple }]}>Weekly review waiting</Text>
-          <StatsCard
-            weekStart={reviewWeekStart(review)}
-            until={addDays(reviewWeekStart(review), 6)}
-            openDates={open}
-            plans={repo.plans(reviewWeekStart(review), addDays(reviewWeekStart(review), 6))}
-            qiyam={repo.qiyam(reviewWeekStart(review), addDays(reviewWeekStart(review), 6))}
-          />
-          <Text style={s.note}>Adjust next week in Templates, then close the week.</Text>
-          <Btn
-            title="Done reviewing"
-            kind="primary"
-            onPress={() => {
-              repo.saveReview(review);
-              refresh(repo);
-              bump((n) => n + 1);
-            }}
-          />
+      {review && rws && (
+        // A review day without its review is offered here until done, with its own reminder [D35].
+        <View style={{ backgroundColor: C.purple_dim, borderWidth: 1, borderColor: C.purple, borderRadius: R.card, padding: 16, gap: 6 }}>
+          <Text style={[s.section, { color: C.purple }]}>Weekly review waiting</Text>
+          <Text style={[s.body, { color: C.muted }]}>
+            {rws === ws ? 'This week' : 'Last week'}, {weekRange(rws)}
+          </Text>
+          <Btn small kind="purple" title="Review now" onPress={() => setReviewing(true)} style={{ marginTop: 6 }} />
         </View>
       )}
 
-      <Text style={s.h2}>So far</Text>
       <StatsCard weekStart={ws} until={today} openDates={open} plans={repo.plans(ws, today)} qiyam={repo.qiyam(ws, today)} />
 
-      <Text style={s.h2}>Badges</Text>
-      <JarGrid statuses={statuses} />
+      <View style={[s.row, { justifyContent: 'space-between', marginTop: 12 }]}>
+        <Text style={[s.section, { fontSize: 20 }]}>Badges</Text>
+        <Text style={[s.body, { color: C.muted }]}>{statuses.filter((b) => b.earned).length} earned</Text>
+      </View>
+      <JarGrid statuses={statuses} onPick={setDetail} />
+
+      {reviewing && review && rws && (
+        <Sheet
+          title="Weekly review"
+          onCancel={() => setReviewing(false)}
+          action={{
+            label: 'Done',
+            onPress: () => {
+              repo.saveReview(review);
+              refresh(repo);
+              setReviewing(false);
+              bump((n) => n + 1);
+            },
+          }}
+        >
+          <Text style={[s.body, { color: C.muted }]}>{weekRange(rws)}</Text>
+          <StatsCard weekStart={rws} until={addDays(rws, 6)} openDates={open} plans={repo.plans(rws, addDays(rws, 6))} qiyam={repo.qiyam(rws, addDays(rws, 6))} />
+          <Text style={s.caption}>Adjust next week in Templates, then close the week.</Text>
+        </Sheet>
+      )}
+      {detail && <BadgeSheet b={detail} close={() => setDetail(undefined)} />}
     </ScrollView>
   );
 }
 
-const SIZE = 88;
+// F36 WK-3: tap a jar for its rule, progress and the date earned.
+function BadgeSheet({ b, close }: { b: BadgeStatus; close: () => void }) {
+  const done = Math.round(b.progress * b.target);
+  return (
+    <Sheet title={b.name} onCancel={close} cancel={false} action={{ label: 'Done', onPress: close }}>
+      <View style={{ alignItems: 'center', gap: 16, paddingVertical: 8 }}>
+        <Jar b={b} size={150} />
+        <Text style={[s.body, { fontSize: 16, textAlign: 'center' }]}>{b.rule}</Text>
+        {b.earned ? (
+          <Text style={[s.body, { color: C.gold }]}>Earned {dayTitle(b.earnedOn!)}</Text>
+        ) : b.oneOff ? (
+          <Text style={[s.body, { color: C.muted }]}>Not earned yet</Text>
+        ) : (
+          <>
+            <View style={{ alignSelf: 'stretch', height: 8, borderRadius: 4, backgroundColor: C.s2, overflow: 'hidden' }}>
+              <View style={{ width: `${b.progress * 100}%`, height: 8, backgroundColor: C.orange }} />
+            </View>
+            <Text style={[s.body, { color: C.muted }]}>
+              {done} of {b.target} · {b.target - done} more
+            </Text>
+          </>
+        )}
+      </View>
+    </Sheet>
+  );
+}
 
-// Trophy grid of flat round jars: gold medals when earned, liquid to the progress level otherwise [S55, S56, D33, D34].
-function JarGrid({ statuses }: { statuses: BadgeStatus[] }) {
+// One flat round jar: a gold medal when earned, liquid to the progress level otherwise [S55, S56, D33, D34].
+export function Jar({ b, size = 88, wave }: { b: BadgeStatus; size?: number; wave?: Animated.Value }) {
+  const Icon = ICON[b.id] ?? Medal;
+  if (b.earned)
+    return (
+      <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: C.gold, borderWidth: 4, borderColor: '#8a6a12', alignItems: 'center', justifyContent: 'center' }}>
+        <Icon size={size * 0.38} color={C.gold_dim} />
+      </View>
+    );
+  return (
+    <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: C.s1, borderWidth: 3, borderColor: C.line, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }}>
+      {b.progress > 0 && (
+        <>
+          <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: b.progress * size, backgroundColor: C.orange }} />
+          {wave && (
+            <Animated.View
+              style={{
+                position: 'absolute',
+                bottom: b.progress * size - 5,
+                width: size * 2,
+                height: 10,
+                borderRadius: 5,
+                backgroundColor: C.orange,
+                transform: [{ translateX: wave.interpolate({ inputRange: [0, 1], outputRange: [-size * 0.35, size * 0.35] }) }, { scaleY: 0.8 }],
+              }}
+            />
+          )}
+        </>
+      )}
+      <Icon size={size * 0.38} color={b.progress > 0.5 ? C.gold_dim : C.muted} />
+    </View>
+  );
+}
+
+// Trophy grid of jars with one slow, low wave (~2.6 s), still with Reduce Motion [D34].
+function JarGrid({ statuses, onPick }: { statuses: BadgeStatus[]; onPick: (b: BadgeStatus) => void }) {
   const [still, setStill] = useState(false);
   const [wave] = useState(() => new Animated.Value(0));
   useEffect(() => {
@@ -140,7 +216,6 @@ function JarGrid({ statuses }: { statuses: BadgeStatus[] }) {
   }, []);
   useEffect(() => {
     if (still) return wave.setValue(0.5);
-    // One slow, low wave, ~2.6 s per loop, no sound.
     const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(wave, { toValue: 1, duration: 1300, useNativeDriver: true }),
@@ -158,36 +233,10 @@ function JarGrid({ statuses }: { statuses: BadgeStatus[] }) {
           key={b.id}
           accessibilityRole="button"
           accessibilityLabel={`${b.name}: ${b.earned ? 'earned' : label(b)}`}
-          onPress={() =>
-            Alert.alert(b.name, `${b.rule}\n\n${b.earned ? `Earned ${dayTitle(b.earnedOn!)}` : b.oneOff ? 'Not earned yet.' : `Progress: ${label(b)}`}`)
-          }
+          onPress={() => onPick(b)}
           style={{ width: '31%', alignItems: 'center', gap: 4 }}
         >
-          {b.earned ? (
-            <View style={{ width: SIZE, height: SIZE, borderRadius: SIZE / 2, backgroundColor: C.gold, borderWidth: 4, borderColor: '#8a6a12', alignItems: 'center', justifyContent: 'center' }}>
-              <Text style={{ fontSize: 36 }}>{ICON[b.id]}</Text>
-            </View>
-          ) : (
-            <View style={{ width: SIZE, height: SIZE, borderRadius: SIZE / 2, backgroundColor: C.card, borderWidth: 3, borderColor: C.line, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }}>
-              {b.progress > 0 && (
-                <>
-                  <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: b.progress * SIZE, backgroundColor: C.orange }} />
-                  <Animated.View
-                    style={{
-                      position: 'absolute',
-                      bottom: b.progress * SIZE - 5,
-                      width: SIZE * 2,
-                      height: 10,
-                      borderRadius: 5,
-                      backgroundColor: C.orange,
-                      transform: [{ translateX: wave.interpolate({ inputRange: [0, 1], outputRange: [-SIZE * 0.35, SIZE * 0.35] }) }, { scaleY: 0.8 }],
-                    }}
-                  />
-                </>
-              )}
-              <Text style={{ fontSize: 32, opacity: 0.7 }}>{ICON[b.id]}</Text>
-            </View>
-          )}
+          <Jar b={b} wave={wave} />
           <Text style={{ color: b.earned ? C.text : C.muted, fontSize: 13, textAlign: 'center' }}>{b.name}</Text>
           {!b.earned && !b.oneOff && <Text style={{ color: C.orange, fontSize: 12 }}>{label(b)}</Text>}
         </Pressable>
@@ -195,5 +244,3 @@ function JarGrid({ statuses }: { statuses: BadgeStatus[] }) {
     </View>
   );
 }
-
-const label = (b: BadgeStatus) => `${Math.round(b.progress * b.target)}/${b.target}`;
