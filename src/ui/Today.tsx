@@ -27,7 +27,7 @@ export function contextOf(date: PlanDate): PlanContext {
 const planOf = (date: PlanDate) => repo.plan(date) ?? syncTemplate(undefined, contextOf(date));
 
 // 'HH:MM' on a plan date; an end at or before the start runs past midnight [D58 build detail].
-function slotOf(date: PlanDate, start: string, end: string) {
+export function slotOf(date: PlanDate, start: string, end: string) {
   const tz = systemClock.timeZone;
   const a = atLocal(date, start, tz);
   let b = atLocal(date, end, tz);
@@ -39,7 +39,7 @@ function slotOf(date: PlanDate, start: string, end: string) {
 export type Day = { date: PlanDate; plan: DayPlan; save: (p: DayPlan | string) => boolean; today: PlanDate };
 
 // Today [S17-S24, S36-S43, S81, S84]: week strip card (1B), then Plan / Action / Review swipe tabs.
-export default function Today({ onSettings, version }: { onSettings: () => void; version: number }) {
+export default function Today({ onSettings, onReflect, version }: { onSettings: () => void; onReflect: () => void; version: number }) {
   const [, bump] = useState(0);
   const { width } = useWindowDimensions();
   const pager = useRef<ScrollViewInstance>(null);
@@ -71,7 +71,12 @@ export default function Today({ onSettings, version }: { onSettings: () => void;
             <Text style={{ color: C.text, fontSize: 18 }}>⚙</Text>
           </Pressable>
         </View>
-        <ReflectControl today={today} onChange={() => bump((n) => n + 1)} />
+        <View style={[s.row, { justifyContent: 'space-between' }]}>
+          <ReflectControl today={today} onChange={() => bump((n) => n + 1)} />
+          <Pressable accessibilityRole="button" onPress={onReflect} style={{ backgroundColor: C.card, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 6 }}>
+            <Text style={{ color: C.purple, fontWeight: '600' }}>Reflect now</Text>
+          </Pressable>
+        </View>
         <WeekStrip today={today} now={now} />
         <View style={[s.row, { backgroundColor: C.card, borderRadius: 10, padding: 4, flexWrap: 'nowrap' }]}>
           {TABS.map((t, i) => (
