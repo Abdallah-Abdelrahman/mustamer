@@ -36,5 +36,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "$GITHUB_REF_TYPE" = tag ]; then TAG="$GITHUB_REF_NAME"; else TAG="build-$GITHUB_RUN_NUMBER"; fi
-          gh release create "$TAG" Mustamer.ipa --target "$GITHUB_SHA" --title "$TAG" --prerelease --notes "Unsigned IPA from $GITHUB_SHA. Sideload with SideStore."
+          # A v* tag is a release with the manual test script as notes; a manual run is a pre-release build.
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            gh release create "$GITHUB_REF_NAME" Mustamer.ipa --title "Mustamer $GITHUB_REF_NAME" --notes-file docs/manual-test.md
+          else
+            gh release create "build-$GITHUB_RUN_NUMBER" Mustamer.ipa --target "$GITHUB_SHA" --title "build-$GITHUB_RUN_NUMBER" --prerelease --notes "Unsigned IPA from $GITHUB_SHA. Sideload with SideStore."
+          fi
