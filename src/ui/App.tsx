@@ -2,7 +2,9 @@ import * as Notifications from 'expo-notifications';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
 import { Alert, AppState, Modal, Pressable, Text, View } from 'react-native';
+import { followGps } from '../adapters/location';
 import { refresh } from '../adapters/refresh';
+import { systemClock } from '../adapters/systemClock';
 import type { BadgeAward } from '../core/repository';
 import { repo } from './db';
 import FirstRun from './FirstRun';
@@ -37,12 +39,14 @@ export default function App() {
   // A weekly review still waiting is offered on open [D35].
   const [tab, setTab] = useState<Tab>(() => (pendingReview() ? 'Week' : 'Today'));
   // The notification refresh on every open [spec module 4]; it also applies the queued taps.
-  // Badges earned on days the app wasn't opened are celebrated now [module 8].
+  // Badges earned on days the app wasn't opened are celebrated now [module 8]. GPS mode re-reads the position first [D18].
   const sync = () =>
-    refresh(repo).then(() => {
-      setVersion((v) => v + 1);
-      if (repo.settings()) setCelebrations(pastCelebrations());
-    });
+    followGps(repo, systemClock.now(), systemClock.timeZone)
+      .then(() => refresh(repo))
+      .then(() => {
+        setVersion((v) => v + 1);
+        if (repo.settings()) setCelebrations(pastCelebrations());
+      });
   useEffect(() => {
     sync();
     const sub = AppState.addEventListener('change', (state) => state === 'active' && sync());

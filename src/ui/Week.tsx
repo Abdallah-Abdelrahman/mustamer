@@ -6,7 +6,7 @@ import { badges, BADGES, loadHistory, type BadgeStatus } from '../core/badges';
 import { addDays, isFinal, localDate, weekday, weekStart, type PlanDate } from '../core/calendar';
 import type { DayPlan } from '../core/plan';
 import { prayerTimes } from '../core/prayer';
-import { dueReview, reviewWeekStart } from '../core/reflect';
+import { dueReview, firstDay, reviewCounts, reviewWeekStart } from '../core/reflect';
 import type { QiyamEntry } from '../core/repository';
 import { weeklyStats } from '../core/stats';
 import { repo } from './db';
@@ -30,7 +30,7 @@ export function pendingReview(): PlanDate | undefined {
   const today = localDate(new Date(), systemClock.timeZone);
   const reviewed = repo.reviews();
   const due = weekday(today) === st.weeklyReviewDay && !reviewed.includes(today) ? today : dueReview(today, st.weeklyReviewDay, reviewed);
-  return due && repo.plan(due) ? due : undefined; // not for a week before the app was used
+  return due && reviewCounts(due, firstDay(repo)) ? due : undefined;
 }
 
 // The D22 numbers for one Sat-Fri week [S53].

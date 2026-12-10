@@ -290,7 +290,7 @@ D29 named the examples: first full week, 7/30/100-day Highlight streaks, zero-sk
 4. **Highlight 100:** 100-day Highlight streak.
 5. **Reflect 30:** 30-day Reflect streak.
 6. **Zero-Skip Day:** a day with 3 or more planned tasks and none skipped. One-off, shown as an empty jar.
-7. **Fajr ×7:** a Fajr-linked activity started within 5 min of its planned start, 7 non-rest days in a row. A day with no Fajr task breaks the run.
+7. **Fajr ×7:** a Fajr-linked activity started from its planned start up to 5 min after (not before), 7 non-rest days in a row. A day with no Fajr task breaks the run.
 8. **Comeback:** after a broken Highlight streak of 7 or more days, a new streak reaches 3. One-off, shown as an empty jar.
 9. **Focus 5:** focus rated 5/5 on 3 days in one week.
 10. **On Time ×50:** 50 tasks started no more than 5 min after their planned start (early starts count), counted over all time.
