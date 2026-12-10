@@ -22,5 +22,11 @@ export function openRows(name = 'mustamer.db'): Rows {
         .map((r) => r.data),
     put: (tbl, key, data) => void db.runSync('INSERT OR REPLACE INTO rows (tbl, key, data) VALUES (?, ?, ?)', tbl, key, data),
     remove: (tbl, key) => void db.runSync('DELETE FROM rows WHERE tbl = ? AND key = ?', tbl, key),
+    dump: () => db.getAllSync<{ tbl: string; key: string; data: string }>('SELECT tbl, key, data FROM rows').map((r) => [r.tbl, r.key, r.data]),
+    replaceAll: (rows) =>
+      db.withTransactionSync(() => {
+        db.execSync('DELETE FROM rows');
+        for (const [tbl, key, data] of rows) db.runSync('INSERT INTO rows (tbl, key, data) VALUES (?, ?, ?)', tbl, key, data);
+      }),
   };
 }

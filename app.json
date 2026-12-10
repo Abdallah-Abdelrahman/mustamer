@@ -37,6 +37,16 @@
           "microphonePermission": false,
           "enableBackgroundPlayback": false
         }
+      ],
+      "expo-sharing",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Mustamer uses your location to calculate prayer times on your phone. You can pick your city instead.",
+          "locationAlwaysAndWhenInUsePermission": false,
+          "locationAlwaysPermission": false,
+          "locationFullAccuracyPermission": false
+        }
       ]
     ]
   }
