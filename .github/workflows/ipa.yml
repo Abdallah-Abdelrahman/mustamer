@@ -1,0 +1,44 @@
+# Unsigned IPA for SideStore. macOS minutes are expensive, so only on tags or manual dispatch.
+name: IPA
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  ipa:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx expo prebuild --platform ios --clean
+      - name: Fail if the push entitlement survived
+        run: if grep -q aps-environment ios/Mustamer/*.entitlements; then exit 1; fi
+      - name: Build unsigned
+        run: |
+          set -o pipefail
+          xcodebuild -workspace ios/Mustamer.xcworkspace -scheme Mustamer \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO | tail -50
+      - name: Package Payload/ as .ipa
+        run: |
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/Mustamer.app Payload/
+          zip -qry Mustamer.ipa Payload
+      - name: Publish release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A v* tag is a release with the manual test script as notes; a manual run is a pre-release build.
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            gh release create "$GITHUB_REF_NAME" Mustamer.ipa --title "Mustamer $GITHUB_REF_NAME" --notes-file docs/manual-test.md
+          else
+            gh release create "build-$GITHUB_RUN_NUMBER" Mustamer.ipa --target "$GITHUB_SHA" --title "build-$GITHUB_RUN_NUMBER" --prerelease --notes "Unsigned IPA from $GITHUB_SHA. Sideload with SideStore."
+          fi

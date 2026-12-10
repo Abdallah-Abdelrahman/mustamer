@@ -1,0 +1,55 @@
+import { atLocal, canStartAt, dayCutoff, isFinal, reflectDate, weekStart, weekday } from './calendar';
+
+const tz = 'Africa/Cairo';
+const fajrOf = (date: string) => atLocal(date, '05:00', tz);
+const at = (date: string, hhmm: string) => atLocal(date, hhmm, tz);
+
+test('weeks run Saturday to Friday', () => {
+  expect(weekday('2026-12-12')).toBe('sat');
+  expect(weekday('2026-12-18')).toBe('fri');
+  expect(weekStart('2026-12-18')).toBe('2026-12-12');
+  expect(weekStart('2026-12-12')).toBe('2026-12-12');
+});
+
+describe('missed at midnight', () => {
+  test('the cutoff is local midnight at the end of the date', () => {
+    expect(dayCutoff('2026-12-10', tz)).toEqual(at('2026-12-11', '00:00'));
+    expect(dayCutoff('2026-12-10', tz).toISOString()).toBe('2026-12-10T22:00:00.000Z');
+  });
+
+  test('when midnight falls in a DST gap the cutoff is the next valid minute', () => {
+    // Egypt jumps 00:00 -> 01:00 on the last Friday of April.
+    expect(dayCutoff('2026-04-23', tz).toISOString()).toBe('2026-04-23T22:00:00.000Z');
+  });
+});
+
+describe('Reflect after midnight counts for the day before', () => {
+  test('evening Reflect counts for today', () => {
+    expect(reflectDate(at('2026-12-10', '21:30'), tz, fajrOf)).toBe('2026-12-10');
+  });
+
+  test('a Reflect between midnight and Fajr counts for the previous date', () => {
+    expect(reflectDate(at('2026-12-11', '00:30'), tz, fajrOf)).toBe('2026-12-10');
+    expect(reflectDate(at('2026-12-11', '04:59'), tz, fajrOf)).toBe('2026-12-10');
+  });
+
+  test('from Fajr on, it counts for the new date', () => {
+    expect(reflectDate(at('2026-12-11', '05:00'), tz, fajrOf)).toBe('2026-12-11');
+  });
+
+  test('a day is final once Reflected or once the next Fajr passes', () => {
+    expect(isFinal('2026-12-10', false, at('2026-12-11', '04:59'), fajrOf)).toBe(false);
+    expect(isFinal('2026-12-10', true, at('2026-12-10', '21:30'), fajrOf)).toBe(true);
+    expect(isFinal('2026-12-10', false, at('2026-12-11', '05:00'), fajrOf)).toBe(true);
+  });
+});
+
+test('nothing is planned between 00:00 and Fajr', () => {
+  const d = '2026-12-10';
+  expect(canStartAt(d, at(d, '00:00'), tz, fajrOf)).toBe(false);
+  expect(canStartAt(d, at(d, '04:30'), tz, fajrOf)).toBe(false);
+  expect(canStartAt(d, at(d, '05:00'), tz, fajrOf)).toBe(true);
+  expect(canStartAt(d, at(d, '23:59'), tz, fajrOf)).toBe(true);
+  // After midnight is the next date's Qiyam slot.
+  expect(canStartAt(d, at('2026-12-11', '00:10'), tz, fajrOf)).toBe(false);
+});

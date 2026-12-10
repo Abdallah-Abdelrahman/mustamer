@@ -2,14 +2,14 @@
 type: project-spec
 project: make-time-app
 app: Mustamer
-status: approved v3 (D1-D64; OK'd by Abdallah 2026-12-10)
-source: decisions.md D1-D64
+status: approved v3.1 (D1-D67; 1-week build, manual testing)
+source: decisions.md D1-D67
 tags: [project, make-time-app, spec]
 ---
 
 # Mustamer (مستمر) v1 spec
 
-This spec is built from the grilling decision log (`decisions.md`, D1-D64). A `[D#]` tag points to the decision behind a statement. Mockups are in `mockups/` and sound samples in `mockups/sounds/`.
+This spec is built from the grilling decision log (`decisions.md`, D1-D67). A `[D#]` tag points to the decision behind a statement. Mockups are in `mockups/` and sound samples in `mockups/sounds/`.
 
 ## Problem Statement
 
@@ -315,30 +315,20 @@ D29 named the examples: first full week, 7/30/100-day Highlight streaks, zero-sk
 
 ## Testing Decisions
 
-- **One main test seam: the core's public API**, with an injected clock that includes a time zone, an in-memory repository, a recording notification port and a fake action-queue port. Tests describe behaviour, for example "after Reflect on Friday with Highlight done, the streak is 8 and 'Highlight 7' is earned". They don't test internals. This is the highest seam that covers every rule in D7-D35. Unit tests run with Jest on Linux CI.
-- What to cover at that seam:
-  - plan building (templates, prayer offsets, moved tasks, Highlight)
-  - notification planning (three per task, 64 limit, warning alert, cancelling on Start or Skip)
-  - action recording and drift text
-  - the Reflect state machine
-  - streaks (freeze per streak, rest, missed days, days never opened, day 1)
-  - day boundary: missed at midnight, Reflect at 00:30 counting for the day before, Qiyam-slot rejection in templates, Qiyam entries excluded from skip stats
-  - every badge rule and its progress value
-  - weekly stats
-- Notification adapter: one small test that checks its diff by ID against a fake pending list. It's the only adapter with logic.
-- Time zones: Jest runs with fixed time zones (Doha, plus a DST zone) to catch day-boundary bugs.
-- Prayer resolver: a few fixed fixtures for my city, checked against a published timetable.
-- Backup: a round trip (export, then import into an empty repository) must give identical data, including a schema-migration case.
-- Native audio module: tested manually on the device with a checklist (m4a voice memo, mp3, wav over 30 s, a corrupt file).
-- UI: one smoke flow on the iOS simulator in the macOS CI job (first run → template → plan → Reflect) using Maestro. There are no snapshot tests.
-- On-device acceptance checklist before v1 is "done":
+**Abdallah is the manual tester** by using the app daily; automated tests are cut to the minimum so v1 ships in one week [D66, D67].
+
+- **Keep (fast Jest unit tests on the pure core only, Linux CI):** the rules that are hard to catch by hand:
+  - day boundary: missed at midnight, Reflect after midnight counting for the day before, nothing planned in the Qiyam slot
+  - notification planner: three alerts per task, the 64-pending budget, snooze chain (max 3)
+  - streaks: freeze per streak, freeze adds 0, rest days, day 1, days never opened
+- **Dropped:** Maestro UI smoke, DST time-zone matrix, backup round-trip test, adapter tests, per-badge and weekly-stats tests, prayer timetable fixtures (Abdallah checks prayer times against his mosque on day 1).
+- **Manual test script for Abdallah** (a short checklist shipped with each build in the release notes):
   - alerts fire with the right sounds while the app is closed
-  - notification buttons record taps
+  - Start / Snooze / Skip on the lock screen are recorded
   - a 3-day gap without opening the app
-  - silent switch on and off
-  - Focus mode
+  - silent switch on and off, Focus mode
   - SideStore refresh keeps the data
-- There is no existing code, so no prior art. These seams become the pattern for later work.
+  - export a backup and import it back
 
 ## Out of Scope
 
@@ -370,4 +360,4 @@ D29 named the examples: first full week, 7/30/100-day Highlight streaks, zero-sk
 - **Risk 2:** audio conversion requires the custom native module, which needs a macOS build. Converting in CI isn't possible because imports happen on the phone.
 - **Risk 3:** free Apple ID limits are 7-day expiry and 3 sideloaded apps. Data stays on the phone through refreshes but is lost if the app is deleted. Backup [D16] is the safety net.
 - **Review log (2026-12-10):** two fresh-agent reviews were done. Goldfish read the spec only; elephant checked it against D1-D49. Their findings on build details are fixed in this version. Product questions became round 13 and "Defaults to confirm". Rounds 13-17 settled D50-D60 and were folded into v3; D61-D63 added; approved by Abdallah (D64).
-- After review: break this into tickets for AL1 in the order spike → core → adapters → UI. PRs target `dev`.
+- Tickets: GitHub issues #1-#19 in `Abdallah-Abdelrahman/mustamer` (spike → core → adapters → UI), PRs to `dev`. **Deadline: full v1 on the phone by Thu 17 Dec 2026** [D66].
