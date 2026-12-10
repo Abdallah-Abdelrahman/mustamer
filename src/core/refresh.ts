@@ -5,7 +5,7 @@ import { addDays, localDate, type PlanDate } from './calendar';
 import type { PlannerInput } from './notifications';
 import { buildPlan, syncTemplate, type DayPlan } from './plan';
 import { prayerTimes } from './prayer';
-import { dueReview } from './reflect';
+import { dueReview, firstDay, reviewCounts } from './reflect';
 import type { Repository } from './repository';
 
 const WINDOW_DAYS = 7; // today + 6; the 64-alert budget trims the far end [D17]
@@ -41,6 +41,7 @@ export function prepareWindow(repo: Repository, queue: QueuedAction[], now: Date
 
   const reviewed = repo.reviews();
   const due = dueReview(today, settings.weeklyReviewDay, reviewed);
+  const first = firstDay(repo);
   return {
     now,
     timeZone,
@@ -55,6 +56,7 @@ export function prepareWindow(repo: Repository, queue: QueuedAction[], now: Date
     weeklyReviewDay: settings.weeklyReviewDay,
     weeklyReviewTime: settings.weeklyReviewTime,
     reviewedDates: reviewed,
-    overdueReview: due && repo.plan(due) ? due : undefined, // not for a week before the app was used
+    firstDay: first,
+    overdueReview: due && reviewCounts(due, first) ? due : undefined,
   };
 }

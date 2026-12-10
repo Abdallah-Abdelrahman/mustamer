@@ -13,6 +13,7 @@ import {
   addQiyam,
   celebrated,
   finishReflect,
+  firstDay,
   isLast,
   movable,
   next,
@@ -46,6 +47,7 @@ const reflectCtx = (): ReflectContext => {
     lib: repo.library()!,
     prayersOf: (d) => prayerTimes(d, st.coordinates, st.prayerMethod),
     weeklyReviewDay: st.weeklyReviewDay,
+    firstDay: firstDay(repo),
   };
 };
 

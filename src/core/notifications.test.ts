@@ -38,6 +38,7 @@ const input = (plans: DayPlan[], now = at(today, '06:00')): PlannerInput => ({
   weeklyReviewDay: 'fri',
   weeklyReviewTime: '21:30',
   reviewedDates: [],
+  firstDay: today,
 });
 
 test('each task gets three alerts: heads-up -5, start with buttons, nudge +10', () => {

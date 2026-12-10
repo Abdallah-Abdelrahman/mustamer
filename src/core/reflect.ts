@@ -18,6 +18,7 @@ export type ReflectContext = {
   lib: Library;
   prayersOf: (date: PlanDate) => PrayerTimes;
   weeklyReviewDay: Weekday;
+  firstDay: PlanDate | undefined; // no review for a week before it
 };
 
 // In-memory until finish; nothing is saved if I close Reflect halfway.
@@ -47,7 +48,7 @@ const applies = (d: ReflectDraft, ctx: ReflectContext, s: ReflectStep) =>
   s === 'skipped' ? toExplain(d).length > 0
   : s === 'move' ? movable(d).length > 0
   : s === 'highlight' ? !!highlightOf(d.plan)
-  : s === 'review' ? weekday(d.date) === ctx.weeklyReviewDay
+  : s === 'review' ? weekday(d.date) === ctx.weeklyReviewDay && reviewCounts(d.date, ctx.firstDay)
   : true;
 
 const steps = (d: ReflectDraft, ctx: ReflectContext) => INPUT_STEPS.filter((s) => applies(d, ctx, s));
@@ -128,6 +129,12 @@ export function pickTomorrowHighlight(d: ReflectDraft, ctx: ReflectContext, pick
 // Step 7 covers the most recent Saturday-to-Friday week, or this week when run on Friday [D22, D35].
 export const reviewWeekStart = (reviewDay: PlanDate): PlanDate =>
   weekday(reviewDay) === 'fri' ? weekStart(reviewDay) : addDays(weekStart(reviewDay), -7);
+
+// A review day is offered only if the week it covers ends on or after day 1 of using the app.
+export const reviewCounts = (reviewDay: PlanDate, firstDay: PlanDate | undefined): boolean =>
+  !!firstDay && addDays(reviewWeekStart(reviewDay), 6) >= firstDay;
+// Day 1 is the date of the first plan; undefined before first run.
+export const firstDay = (repo: Repository): PlanDate | undefined => repo.plans('0000-01-01', '9999-12-31')[0]?.date;
 
 // A review day in the last week that passed without its review: offered on app open, with its own reminder [D35].
 export function dueReview(today: PlanDate, reviewDay: Weekday, reviewed: PlanDate[]): PlanDate | undefined {

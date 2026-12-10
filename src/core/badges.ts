@@ -12,7 +12,7 @@ export const BADGES = [
   { id: 'highlight-100', name: 'Highlight 100', rule: 'A 100-day Highlight streak.', oneOff: false, target: 100 },
   { id: 'reflect-30', name: 'Reflect 30', rule: 'A 30-day Reflect streak.', oneOff: false, target: 30 },
   { id: 'zero-skip', name: 'Zero-Skip Day', rule: 'A day with 3 or more planned tasks and none skipped or missed.', oneOff: true, target: 1 },
-  { id: 'fajr-7', name: 'Fajr ×7', rule: 'A Fajr task started within 5 min of its time, 7 non-rest days in a row.', oneOff: false, target: 7 },
+  { id: 'fajr-7', name: 'Fajr ×7', rule: 'A Fajr task started at its time or up to 5 min after, 7 non-rest days in a row.', oneOff: false, target: 7 },
   { id: 'comeback', name: 'Comeback', rule: 'After losing a Highlight streak of 7 or more, reach 3 again.', oneOff: true, target: 1 },
   { id: 'focus-5', name: 'Focus 5', rule: 'Focus rated 5/5 on 3 days in one week.', oneOff: false, target: 3 },
   { id: 'on-time-50', name: 'On Time ×50', rule: '50 tasks started no more than 5 min after their time.', oneOff: false, target: 50 },
@@ -65,13 +65,13 @@ export function badges(h: History, stored: BadgeAward[] = []): BadgeStatus[] {
     return planned.length >= 3 && planned.every((i) => i.outcome !== 'skipped' && i.outcome !== 'missed');
   });
 
-  // 7. Fajr ×7: a non-rest final day without an on-time Fajr task breaks the run.
+  // 7. Fajr ×7: a non-rest final day without an on-time Fajr task breaks the run. A prayer can't count before its time.
   let fajrRun = 0;
   let fajrOn: PlanDate | undefined;
   for (const d of final.filter((x) => !h.input.rest.has(x))) {
     const onTime = plan.get(d)?.items.some((i) => {
       const delay = startDelay(i);
-      return h.lib.activities.find((a) => a.id === i.activityId)?.prayer === 'fajr' && delay !== undefined && Math.abs(delay) <= 5;
+      return h.lib.activities.find((a) => a.id === i.activityId)?.prayer === 'fajr' && delay !== undefined && delay >= 0 && delay <= 5;
     });
     fajrRun = onTime ? fajrRun + 1 : 0;
     if (fajrRun >= 7) fajrOn ??= d;

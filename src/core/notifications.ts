@@ -1,4 +1,5 @@
 import { addDays, atLocal, dayCutoff, weekday, type FajrOf, type PlanDate, type Weekday } from './calendar';
+import { reviewCounts } from './reflect';
 import type { Library } from './library';
 import type { DayPlan, PlanItem } from './plan';
 
@@ -31,6 +32,7 @@ export type PlannerInput = {
   weeklyReviewDay: Weekday;
   weeklyReviewTime: string;
   reviewedDates: PlanDate[]; // weekly review already done on that date
+  firstDay: PlanDate | undefined; // day 1: no review reminder for a week before it
   overdueReview?: PlanDate; // a review day that passed without its review (dueReview in reflect.ts)
   budget?: number;
 };
@@ -91,7 +93,7 @@ function reminders(input: PlannerInput): WantedNotification[] {
     if (!input.reflectedDates.includes(p.date))
       out.push({ id: `${p.date}:reflect:0`, kind: 'reflect', at: reflectAt, title: 'Reflect', body: 'Close your day', soundId: sounds.reflect, category: 'reflect' });
     // The review normally runs as Reflect's last step; it gets its own reminder only at a different time [D35].
-    if (weekday(p.date) === input.weeklyReviewDay && !input.reviewedDates.includes(p.date)) {
+    if (weekday(p.date) === input.weeklyReviewDay && !input.reviewedDates.includes(p.date) && reviewCounts(p.date, input.firstDay)) {
       const reviewAt = atLocal(p.date, input.weeklyReviewTime, tz);
       if (reviewAt.getTime() !== reflectAt.getTime() || input.reflectedDates.includes(p.date))
         out.push({ id: `${p.date}:review:0`, kind: 'review', at: reviewAt, title: 'Weekly review', body: 'Close your week', soundId: sounds.reflect });

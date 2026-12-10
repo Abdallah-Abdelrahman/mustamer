@@ -1,5 +1,6 @@
+import DateTimePicker from '@react-native-community/datetimepicker';
 import { useState } from 'react';
-import { Pressable, Text, TextInput, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { gpsLocation } from '../adapters/location';
 import { previewSound } from '../adapters/sounds';
 import { localDate, WEEKDAYS, type Weekday } from '../core/calendar';
@@ -32,28 +33,26 @@ export function Chip({ label, on, onPress }: { label: string; on: boolean; onPre
   );
 }
 
-const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+const pad = (n: number) => String(n).padStart(2, '0');
 
-// 'HH:MM', saved only when valid.
+// 'HH:MM' with the native iOS time picker [#40]. An empty value (no actual time yet) shows "not set" until picked.
 export function TimeField({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
-  const [text, setText] = useState(value);
-  const bad = !HHMM.test(text);
+  const [h, m] = value ? value.split(':').map(Number) : [new Date().getHours(), new Date().getMinutes()];
+  const shown = new Date();
+  shown.setHours(h, m, 0, 0);
   return (
-    <View style={{ gap: 4 }}>
-      <Text style={s.text}>{label}</Text>
-      <TextInput
-        style={s.input}
-        value={text}
-        accessibilityLabel={label}
-        placeholder="21:30"
-        placeholderTextColor={C.muted}
-        keyboardType="numbers-and-punctuation"
-        onChangeText={(t) => {
-          setText(t);
-          if (HHMM.test(t)) onChange(t);
-        }}
+    <View style={[s.row, { justifyContent: 'space-between', alignItems: 'center' }]}>
+      <Text style={s.text}>
+        {label}
+        {!value && <Text style={{ color: C.muted }}> · not set</Text>}
+      </Text>
+      <DateTimePicker
+        mode="time"
+        display="compact"
+        themeVariant="dark"
+        value={shown}
+        onValueChange={(_, d) => onChange(`${pad(d.getHours())}:${pad(d.getMinutes())}`)}
       />
-      {bad && <Text style={s.error}>Use 24-hour time, like 21:30.</Text>}
     </View>
   );
 }

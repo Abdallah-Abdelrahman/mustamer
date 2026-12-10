@@ -47,7 +47,8 @@
           "locationAlwaysPermission": false,
           "locationFullAccuracyPermission": false
         }
-      ]
+      ],
+      "@react-native-community/datetimepicker"
     ]
   }
 }
