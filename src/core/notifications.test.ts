@@ -1,0 +1,107 @@
+import { addDays, atLocal } from './calendar';
+import { seedLibrary } from './library';
+import { planNotifications, type PlannerInput } from './notifications';
+import type { DayPlan, PlanItem } from './plan';
+
+const tz = 'Africa/Cairo';
+const today = '2026-12-12';
+const at = (date: string, hhmm: string) => atLocal(date, hhmm, tz);
+const fajrOf = (date: string) => at(date, '05:00');
+
+const item = (date: string, hhmm: string, fields: Partial<PlanItem> = {}): PlanItem => ({
+  id: `${date}:${hhmm}`,
+  planDate: date,
+  title: `Task ${hhmm}`,
+  plannedStart: at(date, hhmm),
+  plannedEnd: at(date, hhmm),
+  tz,
+  isHighlight: false,
+  unscheduled: false,
+  editedByHand: false,
+  moveCount: 0,
+  snoozeCount: 0,
+  outcome: 'pending',
+  ...fields,
+});
+const plan = (date: string, items: PlanItem[]): DayPlan => ({ date, status: 'built', items, droppedEntryIds: [] });
+
+const input = (plans: DayPlan[], now = at(today, '06:00')): PlannerInput => ({
+  now,
+  timeZone: tz,
+  plans,
+  lib: seedLibrary('S1'),
+  fajrOf,
+  importedSoundIds: [],
+  sounds: { task: 'S1', highlight: 'S5', reflect: 'S3' },
+  reflectTime: '21:30',
+  reflectedDates: [],
+  weeklyReviewDay: 'fri',
+  weeklyReviewTime: '21:30',
+  reviewedDates: [],
+});
+
+test('each task gets three alerts: heads-up -5, start with buttons, nudge +10', () => {
+  const t = item(today, '09:00');
+  const wanted = planNotifications(input([plan(today, [t])])).filter((w) => w.id.startsWith(t.id));
+  expect(wanted.map((w) => [w.id, w.at.toISOString(), w.category])).toEqual([
+    [`${t.id}:headsup:0`, at(today, '08:55').toISOString(), undefined],
+    [`${t.id}:start:0`, at(today, '09:00').toISOString(), 'task'],
+    [`${t.id}:nudge:0`, at(today, '09:10').toISOString(), 'task'],
+  ]);
+  // Started, skipped or done tasks get none.
+  for (const done of [{ actualStart: at(today, '08:59') }, { outcome: 'skipped' as const }])
+    expect(planNotifications(input([plan(today, [item(today, '09:00', done)])])).some((w) => w.id.startsWith(t.id))).toBe(false);
+});
+
+test('no task alerts in the Qiyam slot: a heads-up before Fajr is dropped', () => {
+  const ids = planNotifications(input([plan(today, [item(today, '05:02')])], at(today, '00:30'))).map((w) => w.id);
+  expect(ids).toContain(`${today}:05:02:start:0`);
+  expect(ids).not.toContain(`${today}:05:02:headsup:0`);
+});
+
+describe('64-pending budget', () => {
+  // 5 days x 8 tasks x 3 alerts + reminders, far over the budget.
+  const plans = Array.from({ length: 5 }, (_, d) => {
+    const date = addDays(today, d);
+    return plan(date, ['07:00', '09:00', '11:00', '13:00', '15:00', '17:00', '19:00', '20:00'].map((h) => item(date, h)));
+  });
+  const wanted = planNotifications(input(plans));
+
+  test('never more than 64, with slots kept free for snoozes', () => {
+    expect(wanted.length).toBeLessThanOrEqual(64 - 3);
+  });
+
+  test('start alerts cover the window first; heads-ups and nudges only for ~36 h', () => {
+    const horizon = at(today, '06:00').getTime() + 36 * 3600_000;
+    expect(wanted.filter((w) => w.kind === 'headsup' || w.kind === 'nudge').every((w) => w.at.getTime() <= horizon)).toBe(true);
+    expect(wanted.filter((w) => w.kind === 'start')).toHaveLength(5 * 8);
+    expect(wanted.filter((w) => w.kind === 'reflect')).toHaveLength(5);
+    // The 15 slots left go to the earliest heads-ups and nudges.
+    expect(wanted.filter((w) => w.kind === 'headsup' || w.kind === 'nudge')).toHaveLength(60 - 45);
+    expect(wanted.some((w) => w.id === `${today}:07:00:headsup:0`)).toBe(true);
+  });
+
+  test('one "open Mustamer" warning, last', () => {
+    expect(wanted.filter((w) => w.kind === 'warning')).toHaveLength(1);
+    expect(wanted.at(-1)!.kind).toBe('warning');
+  });
+});
+
+describe('snooze chain', () => {
+  const chain = (n: number) =>
+    planNotifications(
+      input([plan(today, [item(today, '09:00', { snoozeCount: n, snoozedAt: at(today, '09:00') })])], at(today, '09:01')),
+    ).filter((w) => w.id.startsWith(`${today}:09:00`));
+
+  test('the snoozed alert fires 10 min later and the nudge moves to 10 min after it', () => {
+    expect(chain(1).map((w) => [w.id, w.at.toISOString(), w.category])).toEqual([
+      [`${today}:09:00:snooze:1`, at(today, '09:10').toISOString(), 'task'],
+      [`${today}:09:00:nudge:1`, at(today, '09:20').toISOString(), 'task'],
+    ]);
+  });
+
+  test('the third snoozed alert has no Snooze button', () => {
+    expect(chain(2).every((w) => w.category === 'task')).toBe(true);
+    expect(chain(3).map((w) => w.category)).toEqual(['task-final', 'task-final']);
+  });
+});
