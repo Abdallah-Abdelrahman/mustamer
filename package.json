@@ -4,14 +4,17 @@
   "main": "index.ts",
   "dependencies": {
     "@types/jest": "30.0.0",
+    "adhan": "^4.4.6",
     "expo": "~58.1.2",
     "expo-status-bar": "~58.0.6",
     "jest": "~30.5.2",
     "jest-expo": "~58.0.16",
+    "luxon": "^3.7.2",
     "react": "19.3.0",
     "react-native": "0.88.2"
   },
   "devDependencies": {
+    "@types/luxon": "^3.7.6",
     "@types/react": "~19.3.0",
     "eslint": "^9.0.0",
     "eslint-config-expo": "~58.0.4",
