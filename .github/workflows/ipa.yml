@@ -1,0 +1,40 @@
+# Unsigned IPA for SideStore. macOS minutes are expensive, so only on tags or manual dispatch.
+name: IPA
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  ipa:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx expo prebuild --platform ios --clean
+      - name: Fail if the push entitlement survived
+        run: if grep -q aps-environment ios/Mustamer/*.entitlements; then exit 1; fi
+      - name: Build unsigned
+        run: |
+          set -o pipefail
+          xcodebuild -workspace ios/Mustamer.xcworkspace -scheme Mustamer \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO | tail -50
+      - name: Package Payload/ as .ipa
+        run: |
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/Mustamer.app Payload/
+          zip -qry Mustamer.ipa Payload
+      - name: Publish release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then TAG="$GITHUB_REF_NAME"; else TAG="build-$GITHUB_RUN_NUMBER"; fi
+          gh release create "$TAG" Mustamer.ipa --target "$GITHUB_SHA" --title "$TAG" --prerelease --notes "Unsigned IPA from $GITHUB_SHA. Sideload with SideStore."
