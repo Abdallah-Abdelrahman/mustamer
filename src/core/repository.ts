@@ -26,7 +26,10 @@ export type Rows = {
   list(table: string, from?: string, to?: string): string[]; // data ordered by key, keys within [from, to]
   put(table: string, key: string, data: string): void;
   remove(table: string, key: string): void;
+  dump(): Row[]; // every row, for the backup
+  replaceAll(rows: Row[]): void; // restore: all or nothing
 };
+export type Row = [table: string, key: string, data: string];
 
 export type Repository = ReturnType<typeof createRepository>;
 
@@ -82,5 +85,10 @@ export function memoryRows(): Rows {
       [...table(name)].filter(([k]) => k >= from && k <= to).sort(([a], [b]) => (a < b ? -1 : 1)).map(([, d]) => d),
     put: (name, key, data) => void table(name).set(key, data),
     remove: (name, key) => void table(name).delete(key),
+    dump: () => [...tables].flatMap(([name, t]) => [...t].map(([k, d]): Row => [name, k, d])),
+    replaceAll: (rows) => {
+      tables.clear();
+      for (const [name, k, d] of rows) table(name).set(k, d);
+    },
   };
 }

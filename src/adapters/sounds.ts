@@ -7,6 +7,8 @@ import type { Repository, Sound } from '../core/repository';
 // Swift module in modules/sound-import.
 const native = requireNativeModule<{ soundsDir: string; convert(fromUri: string, name: string): Promise<number> }>('SoundImport');
 
+export const SOUNDS_DIR = native.soundsDir; // Library/Sounds, as a file:// URI ending in '/'
+
 const BUNDLED: Record<string, number> = {
   s1: require('../../assets/sounds/s1-soft-chime.caf'),
   s2: require('../../assets/sounds/s2-marimba.caf'),
@@ -37,6 +39,6 @@ let player: ReturnType<typeof createAudioPlayer> | undefined;
 // Hear a sound while choosing it [story 6].
 export function previewSound(sound: Sound) {
   player?.remove();
-  player = createAudioPlayer(sound.kind === 'builtin' ? BUNDLED[sound.id] : { uri: native.soundsDir + sound.file });
+  player = createAudioPlayer(sound.kind === 'builtin' ? BUNDLED[sound.id] : { uri: SOUNDS_DIR + sound.file });
   player.play();
 }
