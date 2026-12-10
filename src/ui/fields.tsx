@@ -1,10 +1,10 @@
 import DateTimePicker from '@react-native-community/datetimepicker';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { gpsLocation } from '../adapters/location';
 import { previewSound } from '../adapters/sounds';
 import { localDate, WEEKDAYS, type Weekday } from '../core/calendar';
-import { citiesOf, cityLocation, COUNTRIES } from '../core/cities';
+import { citiesOf, cityLocation, COUNTRIES, nearestCity } from '../core/cities';
 import { prayerTimes, type Location, type PrayerMethod } from '../core/prayer';
 import type { Settings, Sound } from '../core/repository';
 import { systemClock } from '../adapters/systemClock';
@@ -71,32 +71,47 @@ export function DayChoice({ value, onChange }: { value: Weekday; onChange: (d: W
 
 export type Place = Pick<Settings, 'locationMode' | 'manualCity'> & { coordinates?: Location };
 
-// GPS, or country + city from the bundled list if location is refused [D18].
+// GPS, or country + city from the bundled list if location is refused [D18]. In GPS mode the fix is read on
+// entering, and "Pick my city" shows only when there's no fix (permission off or no signal) [D69].
 export function LocationField({ value, onChange }: { value: Place; onChange: (p: Place) => void }) {
-  const [msg, setMsg] = useState('');
   const [country, setCountry] = useState<string>();
   const [picking, setPicking] = useState(false);
+  // 'idle': manual mode, GPS not tried yet.
+  const [gps, setGps] = useState<'finding' | 'ok' | 'failed' | 'idle'>(value.locationMode === 'gps' ? 'finding' : 'idle');
+  const locate = (save: boolean) =>
+    gpsLocation()
+      .catch(() => undefined)
+      .then((loc) => {
+        if (loc && save) onChange({ locationMode: 'gps', coordinates: loc });
+        setGps(loc ? 'ok' : 'failed');
+      });
+  // Settings already has a position (kept fresh on open), so only first run saves this one.
+  useEffect(() => {
+    if (value.locationMode === 'gps') locate(!value.coordinates);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const where =
     value.locationMode === 'manual' && value.manualCity
       ? value.manualCity
       : value.coordinates
-        ? `GPS ${value.coordinates.latitude.toFixed(3)}, ${value.coordinates.longitude.toFixed(3)}`
+        ? `${nearestCity(value.coordinates)} · GPS`
         : 'Not set';
   return (
     <View style={{ gap: 8 }}>
       <Text style={s.text}>Location: {where}</Text>
-      <Btn
-        title="Use my location"
-        onPress={async () => {
-          setMsg('Finding you…');
-          const loc = await gpsLocation().catch(() => undefined);
-          if (loc) onChange({ locationMode: 'gps', coordinates: loc });
-          setMsg(loc ? '' : 'Location is off or not available. Pick your city instead.');
-          if (!loc) setPicking(true);
-        }}
-      />
-      <Btn title="Pick my city" onPress={() => setPicking(!picking)} />
-      {!!msg && <Text style={s.note}>{msg}</Text>}
+      {(gps === 'failed' || gps === 'idle') && (
+        <>
+          <Btn
+            title="Use my location"
+            onPress={() => {
+              setGps('finding');
+              locate(true);
+            }}
+          />
+          <Btn title="Pick my city" onPress={() => setPicking(!picking)} />
+        </>
+      )}
+      {gps === 'finding' && <Text style={s.note}>Finding you…</Text>}
+      {gps === 'failed' && <Text style={s.note}>Location is off or not available. Pick your city instead.</Text>}
       {picking && (
         <View style={s.row}>
           {(country ? citiesOf(country) : COUNTRIES).map((name) => (
