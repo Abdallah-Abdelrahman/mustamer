@@ -1,7 +1,8 @@
 import * as Notifications from 'expo-notifications';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
-import { Alert, AppState, Modal, Pressable, Text, View } from 'react-native';
+import { LayoutGrid, List, Sun } from 'lucide-react-native';
+import { AppState, Modal, Pressable, Text, View } from 'react-native';
 import { followGps } from '../adapters/location';
 import { refresh } from '../adapters/refresh';
 import { systemClock } from '../adapters/systemClock';
@@ -11,6 +12,7 @@ import FirstRun from './FirstRun';
 import Reflect, { Celebration, pastCelebrations } from './Reflect';
 import Settings from './Settings';
 import Templates from './Templates';
+import { toast, ToastHost } from './kit';
 import { C } from './theme';
 import Today from './Today';
 import Week, { pendingReview } from './Week';
@@ -26,6 +28,7 @@ Notifications.setNotificationHandler({
 
 // Bottom tabs Today, Week and Templates; Settings is the gear at the top right [S73, D36].
 const TABS = ['Today', 'Week', 'Templates'] as const;
+const ICONS = { Today: Sun, Week: LayoutGrid, Templates: List };
 type Tab = (typeof TABS)[number];
 
 // First run until settings exist [S1-S8].
@@ -82,25 +85,31 @@ export default function App() {
     <>
       <StatusBar style="light" />
       <View style={{ flex: 1, backgroundColor: C.bg }}>
-        {tab === 'Today' && <Today key={generation} onSettings={() => setSettingsOpen(true)} onReflect={() => setReflectOpen(true)} version={version} />}
+        {tab === 'Today' && <Today key={generation} onSettings={() => setSettingsOpen(true)} onReflect={() => setReflectOpen(true)} onTemplates={() => setTab('Templates')} version={version} />}
         {tab === 'Week' && <Week key={`${generation}:${version}`} onSettings={() => setSettingsOpen(true)} />}
         {tab === 'Templates' && <Templates key={generation} onSettings={() => setSettingsOpen(true)} />}
       </View>
-      <View style={{ flexDirection: 'row', backgroundColor: C.card, borderTopWidth: 1, borderTopColor: C.line, paddingBottom: 28 }}>
-        {TABS.map((t) => (
-          <Pressable
-            key={t}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: tab === t }}
-            onPress={() => {
-              setTab(t);
-              setVersion((v) => v + 1); // fresh numbers after edits elsewhere
-            }}
-            style={{ flex: 1, alignItems: 'center', paddingVertical: 10 }}
-          >
-            <Text style={{ color: tab === t ? C.gold : C.muted, fontWeight: '600' }}>{t}</Text>
-          </Pressable>
-        ))}
+      <ToastHost />
+      <View style={{ flexDirection: 'row', backgroundColor: C.bg, borderTopWidth: 1, borderTopColor: C.s2, paddingBottom: 28 }}>
+        {TABS.map((t) => {
+          const Icon = ICONS[t];
+          const color = tab === t ? C.gold : C.muted;
+          return (
+            <Pressable
+              key={t}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: tab === t }}
+              onPress={() => {
+                setTab(t);
+                setVersion((v) => v + 1); // fresh numbers after edits elsewhere
+              }}
+              style={{ flex: 1, alignItems: 'center', paddingVertical: 8, gap: 3 }}
+            >
+              <Icon size={22} color={color} />
+              <Text style={{ color, fontSize: 11, fontWeight: '600' }}>{t}</Text>
+            </Pressable>
+          );
+        })}
       </View>
       <Modal visible={reflectOpen} animationType="slide" onRequestClose={() => setReflectOpen(false)}>
         <Reflect
@@ -130,7 +139,7 @@ export default function App() {
             setGeneration((g) => g + 1);
             setReady(!!repo.settings());
             sync();
-            Alert.alert('Backup restored');
+            toast('Backup restored · alerts rescheduled');
           }}
         />
       </Modal>

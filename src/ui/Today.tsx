@@ -1,30 +1,32 @@
-import { useRef, useState } from 'react';
-import { Alert, Modal, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View, type ScrollViewInstance } from 'react-native';
+import { Calendar, Flame, Moon, Snowflake, Star } from 'lucide-react-native';
+import { useRef, useState, type ReactNode } from 'react';
+import { Pressable, ScrollView, Switch, Text, useWindowDimensions, View, type ScrollViewInstance } from 'react-native';
 import { refresh } from '../adapters/refresh';
 import { systemClock } from '../adapters/systemClock';
 import { applyEvent } from '../core/actions';
 import { highlightStreak, loadHistory, reflectStreak } from '../core/badges';
-import { addDays, atLocal, isFinal, localDate, WEEKDAYS, weekStart, type PlanDate } from '../core/calendar';
-import { liveActivities, saveOneOff } from '../core/library';
-import { addMoved, addTask, editTask, highlightOf, overlaps, removeTask, setHighlight, syncTemplate, type DayPlan, type PlanContext, type PlanItem } from '../core/plan';
+import { addDays, atLocal, isFinal, localDate, WEEKDAYS, weekday, weekStart, type PlanDate } from '../core/calendar';
+import { highlightOf, overlaps, syncTemplate, type DayPlan, type PlanContext, type PlanItem } from '../core/plan';
 import { prayerTimes } from '../core/prayer';
 import type { Mark } from '../core/streaks';
 import { repo } from './db';
 import { ActionTab, ReviewTab } from './DayTabs';
-import { Btn, Chip, hhmm, TimeField } from './fields';
-import { C, s } from './theme';
+import { DAY_NAMES, hhmm } from './fields';
+import { Btn, Group, Header, Row, Segmented, Tag, TimeSheet } from './kit';
+import { HighlightSheet, TaskSheet } from './TaskSheet';
+import { C, R, s } from './theme';
 
-const MIN = 60_000;
 const TABS = ['Plan', 'Action', 'Review'] as const;
+type TabProps = { day: Day; onTemplates: () => void; onTomorrow?: () => void };
 
-export const dayTitle = (d: PlanDate) => new Date(`${d}T12:00:00`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+export const dayTitle = (d: PlanDate) => new Date(`${d}T12:00:00`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '');
 
 export function contextOf(date: PlanDate): PlanContext {
   const st = repo.settings()!;
   return { date, lib: repo.library()!, prayers: prayerTimes(date, st.coordinates, st.prayerMethod), timeZone: systemClock.timeZone };
 }
 
-const planOf = (date: PlanDate) => repo.plan(date) ?? syncTemplate(undefined, contextOf(date));
+export const planOf = (date: PlanDate) => repo.plan(date) ?? syncTemplate(undefined, contextOf(date));
 
 // 'HH:MM' on a plan date; an end at or before the start runs past midnight [D58 build detail].
 export function slotOf(date: PlanDate, start: string, end: string) {
@@ -36,10 +38,15 @@ export function slotOf(date: PlanDate, start: string, end: string) {
 }
 
 // What every tab needs: the plan date and a save that also refreshes the alerts [spec module 4].
-export type Day = { date: PlanDate; plan: DayPlan; save: (p: DayPlan | string) => boolean; today: PlanDate };
+// save returns the validation message when the change is refused, shown inline by the caller.
+export type Day = { date: PlanDate; plan: DayPlan; save: (p: DayPlan | string) => string | undefined; today: PlanDate };
 
-// Today [S17-S24, S36-S43, S81, S84]: week strip card (1B), then Plan / Action / Review swipe tabs.
-export default function Today({ onSettings, onReflect, version }: { onSettings: () => void; onReflect: () => void; version: number }) {
+export const isPrayer = (ctx: PlanContext, i: PlanItem) => !!ctx.lib.activities.find((a) => a.id === i.activityId)?.prayer;
+export const range = (i: PlanItem) => `${hhmm(i.plannedStart!)} to ${hhmm(i.plannedEnd!)}`;
+
+// Today [S17-S24, S36-S43, S81, S84]: F7-F15. Streak card, then Plan / Action / Review swipe tabs.
+// Tomorrow (F12) opens from tomorrow's circle in the streak card or the text button under the plan.
+export default function Today({ onSettings, onReflect, onTemplates, version }: { onSettings: () => void; onReflect: () => void; onTemplates: () => void; version: number }) {
   const [, bump] = useState(0);
   const { width } = useWindowDimensions();
   const pager = useRef<ScrollViewInstance>(null);
@@ -48,112 +55,113 @@ export default function Today({ onSettings, onReflect, version }: { onSettings: 
   const today = localDate(now, systemClock.timeZone); // between midnight and Fajr this is already the new date [D52]
   const [date, setDate] = useState(today);
   const save = (p: DayPlan | string) => {
-    if (typeof p === 'string') {
-      Alert.alert(p);
-      return false;
-    }
+    if (typeof p === 'string') return p;
     repo.savePlan(p);
     bump((n) => n + 1);
     refresh(repo).then(() => bump((n) => n + 1));
-    return true;
   };
   const day: Day = { date, plan: planOf(date), save, today };
+  const tomorrow = date > today;
 
   return (
     <View style={{ flex: 1, backgroundColor: C.bg }} key={version}>
       <View style={{ paddingTop: 64, paddingHorizontal: 16, gap: 12 }}>
-        <View style={[s.row, { justifyContent: 'space-between' }]}>
-          <View>
-            <Text style={s.kicker}>Mustamer</Text>
-            <Text style={s.h1}>{dayTitle(today)}</Text>
-          </View>
-          <Pressable accessibilityRole="button" accessibilityLabel="Settings" onPress={onSettings} style={{ backgroundColor: C.card, borderRadius: 20, padding: 10 }}>
-            <Text style={{ color: C.text, fontSize: 18 }}>⚙</Text>
-          </Pressable>
-        </View>
-        <View style={[s.row, { justifyContent: 'space-between' }]}>
-          <ReflectControl today={today} onChange={() => bump((n) => n + 1)} />
-          <Pressable accessibilityRole="button" onPress={onReflect} style={{ backgroundColor: C.card, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 6 }}>
-            <Text style={{ color: C.purple, fontWeight: '600' }}>Reflect now</Text>
-          </Pressable>
-        </View>
-        <WeekStrip today={today} now={now} />
-        <View style={[s.row, { backgroundColor: C.card, borderRadius: 10, padding: 4, flexWrap: 'nowrap' }]}>
-          {TABS.map((t, i) => (
-            <Pressable
-              key={t}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: tab === i }}
-              onPress={() => {
+        <Header kicker={dayTitle(date)} title={tomorrow ? 'Tomorrow' : 'Today'} onSettings={onSettings} />
+        {tomorrow ? (
+          <Segmented options={['Today', 'Tomorrow'] as const} value="Tomorrow" onChange={(v) => v === 'Today' && setDate(today)} />
+        ) : (
+          <>
+            <ReflectBar today={today} now={now} onReflect={onReflect} onChange={() => bump((n) => n + 1)} />
+            <WeekStrip today={today} now={now} onTomorrow={() => setDate(addDays(today, 1))} />
+            <Segmented
+              options={TABS}
+              value={TABS[tab]}
+              onChange={(t) => {
+                const i = TABS.indexOf(t);
                 setTab(i);
                 pager.current?.scrollTo({ x: i * width, animated: true });
               }}
-              style={{ flex: 1, padding: 8, borderRadius: 8, alignItems: 'center', backgroundColor: tab === i ? C.line : undefined }}
-            >
-              <Text style={{ color: tab === i ? C.text : C.muted }}>{t}</Text>
-            </Pressable>
-          ))}
-        </View>
-        <View style={s.row}>
-          <Chip label="Today" on={date === today} onPress={() => setDate(today)} />
-          <Chip label="Tomorrow" on={date === addDays(today, 1)} onPress={() => setDate(addDays(today, 1))} />
-        </View>
+            />
+          </>
+        )}
       </View>
-      <ScrollView
-        ref={pager}
-        horizontal
-        pagingEnabled
-        showsHorizontalScrollIndicator={false}
-        onMomentumScrollEnd={(e) => setTab(Math.round(e.nativeEvent.contentOffset.x / width))}
-      >
-        {[PlanTab, ActionTab, ReviewTab].map((Tab, i) => (
-          <ScrollView key={i} style={{ width }} contentContainerStyle={{ padding: 16, paddingBottom: 48, gap: 10 }} keyboardShouldPersistTaps="handled">
-            <Tab day={day} />
-          </ScrollView>
-        ))}
-      </ScrollView>
+      {tomorrow ? (
+        <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 48, gap: 10 }}>
+          <PlanTab day={day} onTemplates={onTemplates} />
+        </ScrollView>
+      ) : (
+        <ScrollView
+          ref={pager}
+          horizontal
+          pagingEnabled
+          showsHorizontalScrollIndicator={false}
+          onMomentumScrollEnd={(e) => setTab(Math.round(e.nativeEvent.contentOffset.x / width))}
+        >
+          {PAGES.map((Tab, i) => (
+            <ScrollView key={i} style={{ width }} contentContainerStyle={{ padding: 16, paddingBottom: 48, gap: 10 }} keyboardShouldPersistTaps="handled">
+              <Tab day={day} onTemplates={onTemplates} onTomorrow={() => setDate(addDays(today, 1))} />
+            </ScrollView>
+          ))}
+        </ScrollView>
+      )}
     </View>
   );
 }
 
-// "Reflect at 21:30 ›" changes tonight's time only [D10].
-function ReflectControl({ today, onChange }: { today: PlanDate; onChange: () => void }) {
+// F14 TD-8: the purple Reflect bar; "change" moves tonight's time only (F19 SH-3) [D10].
+// Before Reflect time it still shows, so Reflect early and tonight's time stay reachable.
+function ReflectBar({ today, now, onReflect, onChange }: { today: PlanDate; now: Date; onReflect: () => void; onChange: () => void }) {
   const [editing, setEditing] = useState(false);
   const st = repo.settings()!;
   const time = st.reflectOverride?.date === today ? st.reflectOverride.time : st.reflectTime;
-  if (!editing)
-    return (
-      <Pressable accessibilityRole="button" onPress={() => setEditing(true)}>
-        <Text style={{ color: C.purple, fontSize: 15 }}>🌙 Reflect at {time} ›</Text>
-      </Pressable>
-    );
+  if (repo.reflections(today, today).length > 0) return null;
+  const ready = now >= atLocal(today, time, systemClock.timeZone);
   return (
-    <View style={s.card}>
-      <TimeField
-        label="Tonight's Reflect at"
-        value={time}
-        onChange={(t) => {
-          repo.saveSettings({ ...repo.settings()!, reflectOverride: { date: today, time: t } });
-          refresh(repo);
-          onChange();
-        }}
-      />
-      <Btn title="Done" onPress={() => setEditing(false)} />
+    <View style={{ backgroundColor: C.purple_dim, borderWidth: 1, borderColor: C.purple, borderRadius: R.card, padding: 12, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+      <View style={{ flex: 1, gap: 2 }}>
+        <View style={s.row}>
+          <Moon size={16} color={C.purple} />
+          <Text style={[s.headline, { color: C.purple, fontSize: 15 }]}>{ready ? 'Reflect is ready' : "Tonight's Reflect"}</Text>
+        </View>
+        <Text style={[s.caption, { color: C.text }]}>
+          Tonight at {time} ·{' '}
+          <Text accessibilityRole="button" onPress={() => setEditing(true)} style={{ textDecorationLine: 'underline', color: C.purple }}>
+            change
+          </Text>
+        </Text>
+      </View>
+      <Btn small kind="purple" title="Start" onPress={onReflect} style={{ alignSelf: 'center' }} />
+      {editing && (
+        // F19 SH-3
+        <TimeSheet
+          title="Tonight's Reflect"
+          action="Set"
+          note={`Default stays ${st.reflectTime} · change it in Settings`}
+          value={time}
+          onCancel={() => setEditing(false)}
+          onDone={(t) => {
+            setEditing(false);
+            repo.saveSettings({ ...repo.settings()!, reflectOverride: { date: today, time: t } });
+            refresh(repo);
+            onChange();
+          }}
+        />
+      )}
     </View>
   );
 }
 
-const DOT: Record<Mark, { bg: string; fg: string; border?: string }> = {
+const DOT: Record<Mark, { bg: string; fg: string; border?: string; dashed?: boolean }> = {
   done: { bg: C.orange, fg: C.bg },
-  freeze: { bg: '#2b4a6b', fg: C.text },
-  rest: { bg: C.bg, fg: C.muted, border: C.line },
-  miss: { bg: C.line, fg: C.muted },
-  today: { bg: C.bg, fg: C.orange, border: C.orange },
-  none: { bg: C.line, fg: C.muted },
+  freeze: { bg: C.freeze, fg: C.text },
+  rest: { bg: 'transparent', fg: C.faint, border: C.faint, dashed: true },
+  miss: { bg: C.s2, fg: C.faint },
+  today: { bg: 'transparent', fg: C.orange, border: C.orange },
+  none: { bg: C.s2, fg: C.faint },
 };
 
-// Week strip card 1B: both streak counts and this Sat-Fri week's Highlight marks [S24, S61, D31].
-function WeekStrip({ today, now }: { today: PlanDate; now: Date }) {
+// Streak card: both streak counts and this Sat-Fri week's Highlight marks [S24, S61, D31].
+export function WeekStrip({ today, now, onTomorrow }: { today: PlanDate; now: Date; onTomorrow: () => void }) {
   const st = repo.settings()!;
   const fajrOf = (d: PlanDate) => prayerTimes(d, st.coordinates, st.prayerMethod).fajr;
   const reflected = new Set(repo.reflections(addDays(today, -1), today).map((r) => r.planDate));
@@ -162,251 +170,203 @@ function WeekStrip({ today, now }: { today: PlanDate; now: Date }) {
   const hs = h && highlightStreak(h);
   const rs = h && reflectStreak(h);
   const days = WEEKDAYS.map((_, i) => addDays(weekStart(today), i));
-  const frozen = days.find((d) => hs?.marks.get(d) === 'freeze');
   const rest = new Set(repo.restDays());
   return (
     <View style={s.card}>
       <View style={[s.row, { justifyContent: 'space-between' }]}>
-        <Text style={{ color: C.text, fontWeight: '700' }}>🔥 Highlight {hs?.count ?? 0} days</Text>
-        <Text style={{ color: C.purple }}>🌙 Reflect {rs?.count ?? 0}</Text>
+        <View style={s.row}>
+          <Flame size={16} color={C.text} />
+          <Text style={[s.headline, { fontSize: 15 }]}>Highlight {hs?.count ?? 0}</Text>
+        </View>
+        <View style={s.row}>
+          <Moon size={14} color={C.purple} />
+          <Text style={{ color: C.purple, fontSize: 13.5 }}>Reflect {rs?.count ?? 0}</Text>
+        </View>
       </View>
       <View style={[s.row, { justifyContent: 'space-between', flexWrap: 'nowrap' }]}>
         {days.map((d, i) => {
           const mark: Mark = rest.has(d) ? 'rest' : (hs?.marks.get(d) ?? (d === today ? 'today' : 'none'));
           const dot = DOT[mark];
-          const letter = mark === 'freeze' ? '❄' : mark === 'rest' ? 'S' : 'SSMTWTF'[i];
+          const isTomorrow = d === addDays(today, 1);
           return (
-            <View
+            <Pressable
               key={d}
-              accessibilityLabel={`${dayTitle(d)}: ${mark}`}
-              style={{ width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: dot.bg, borderWidth: dot.border ? 2 : 0, borderColor: dot.border, borderStyle: mark === 'rest' ? 'dashed' : 'solid' }}
+              disabled={!isTomorrow}
+              onPress={onTomorrow}
+              accessibilityRole={isTomorrow ? 'button' : undefined}
+              accessibilityLabel={`${dayTitle(d)}: ${mark}${isTomorrow ? ', open tomorrow' : ''}`}
+              style={{ width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: dot.bg, borderWidth: dot.border ? 1.5 : 0, borderColor: dot.border, borderStyle: dot.dashed ? 'dashed' : 'solid' }}
             >
-              <Text style={{ color: dot.fg, fontWeight: '700' }}>{letter}</Text>
-            </View>
+              {mark === 'freeze' ? <Snowflake size={16} color={C.text} /> : <Text style={{ color: dot.fg, fontWeight: '700', fontSize: 12 }}>{'SSMTWTF'[i]}</Text>}
+            </Pressable>
           );
         })}
       </View>
-      {(frozen || days.some((d) => rest.has(d))) && (
-        <Text style={s.note}>
-          {frozen ? `❄ freeze used ${dayTitle(frozen).slice(0, 3)}` : ''}
-          {frozen && days.some((d) => rest.has(d)) ? ' · ' : ''}
-          {days.some((d) => rest.has(d)) ? 'S = rest day' : ''}
-        </Text>
-      )}
     </View>
   );
 }
 
+// One timeline row: time on the left, a rail, then the card. Prayers get a purple left edge [D72].
+export function TimelineRow({ time, dot = C.line, prayer, onPress, children }: { time: string; dot?: string; prayer?: boolean; onPress?: () => void; children: ReactNode }) {
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'stretch', gap: 6 }}>
+      <Text style={{ color: C.muted, width: 40, textAlign: 'right', paddingTop: 14, fontSize: 12 }}>{time}</Text>
+      <View style={{ width: 10, alignItems: 'center' }}>
+        <View style={{ position: 'absolute', top: 0, bottom: -10, width: 2, backgroundColor: C.s2 }} />
+        <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: dot, marginTop: 19 }} />
+      </View>
+      <Pressable accessibilityRole={onPress ? 'button' : undefined} disabled={!onPress} onPress={onPress} style={[s.card, { flex: 1, gap: 2 }, prayer && { borderLeftWidth: 3, borderLeftColor: C.purple }]}>
+        {children}
+      </Pressable>
+    </View>
+  );
+}
+
+const NowLine = () => (
+  <View accessibilityLabel="Now" style={{ flexDirection: 'row', alignItems: 'center', marginLeft: 48 }}>
+    <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: C.red }} />
+    <View style={{ flex: 1, height: 1.5, backgroundColor: C.red }} />
+  </View>
+);
+
+export function HighlightCard({ item, onPress }: { item: PlanItem; onPress?: () => void }) {
+  return (
+    <Pressable accessibilityRole={onPress ? 'button' : undefined} disabled={!onPress} onPress={onPress} style={[s.card, { borderWidth: 1, borderColor: C.gold, backgroundColor: C.gold_dim, gap: 4 }]}>
+      <View style={[s.row, { justifyContent: 'space-between' }]}>
+        <View style={[s.row, { gap: 6 }]}>
+          <Star size={14} color={C.gold} />
+          <Text style={[s.kicker, { color: C.gold }]}>Highlight</Text>
+        </View>
+        {item.plannedStart && <Text style={{ color: C.gold, fontSize: 12 }}>{range(item)}</Text>}
+      </View>
+      <View style={s.row}>
+        <Text style={[s.section, { fontSize: 18 }]}>{item.title}</Text>
+        {item.outcome === 'done' && <Tag kind="done" label="Done" />}
+      </View>
+    </Pressable>
+  );
+}
+
+const PAGES: ((p: TabProps) => ReactNode)[] = [(p) => <PlanTab {...p} />, ActionTab, ReviewTab];
+
 type Editing = { item?: PlanItem; highlight?: boolean } | undefined;
 
-function PlanTab({ day }: { day: Day }) {
+// F7 TD-1, F8 TD-2, F12 TD-6, F13 TD-7, F15 TD-9.
+function PlanTab({ day, onTemplates, onTomorrow }: TabProps) {
   const [editing, setEditing] = useState<Editing>();
   const { plan, date, today } = day;
   const ctx = contextOf(date);
+  const now = new Date();
   const highlight = highlightOf(plan);
   const flagged = overlaps(plan);
   const timed = plan.items.filter((i) => !i.isHighlight && !i.unscheduled && i.plannedStart).sort((a, b) => +a.plannedStart! - +b.plannedStart!);
   const unscheduled = plan.items.filter((i) => i.unscheduled && !i.isHighlight);
   const rest = repo.restDays().includes(date);
+  const nowAt = date === today ? timed.findIndex((i) => i.plannedStart! > now) : -2;
+  const toggleRest = () => {
+    repo.setRestDay(date, !rest);
+    day.save(plan);
+  };
+
+  if (!highlight && timed.length === 0 && unscheduled.length === 0 && !rest)
+    return (
+      // F15 TD-9
+      <View style={{ alignItems: 'center', gap: 8, paddingTop: 64 }}>
+        <Calendar size={40} color={C.text} />
+        <Text style={s.headline}>Nothing planned</Text>
+        <Text style={[s.body, { color: C.muted, textAlign: 'center' }]}>Build your weekly routine in Templates,{'\n'}or add a one-off task.</Text>
+        <Btn title="+ Add task" kind="primary" onPress={() => setEditing({})} style={{ alignSelf: 'stretch', marginHorizontal: 48, marginTop: 12 }} />
+        <Btn title="Open Templates" kind="text" onPress={onTemplates} />
+        {editing && <TaskSheet day={day} ctx={ctx} item={editing.item} close={() => setEditing(undefined)} />}
+      </View>
+    );
 
   return (
     <>
-      {highlight ? (
-        <Pressable accessibilityRole="button" onPress={() => setEditing({ item: highlight })} style={[s.card, { borderWidth: 1, borderColor: C.gold, backgroundColor: '#2a2410' }]}>
-          <Text style={{ color: C.gold, fontSize: 12, letterSpacing: 1 }}>★ HIGHLIGHT</Text>
-          <Text style={{ color: C.text, fontSize: 17, fontWeight: '700' }}>{highlight.title}</Text>
-          <Text style={s.note}>
-            {highlight.plannedStart ? `${hhmm(highlight.plannedStart)} – ${hhmm(highlight.plannedEnd!)}` : 'no time yet'} · {highlight.outcome}
-          </Text>
-        </Pressable>
-      ) : date === today ? (
-        // Reflect was skipped last night: pick today's Highlight here [S81, D56].
-        <Pressable accessibilityRole="button" onPress={() => setEditing({ highlight: true })} style={[s.card, { borderWidth: 1, borderColor: C.gold, borderStyle: 'dashed' }]}>
-          <Text style={{ color: C.gold, fontWeight: '700' }}>★ Pick today&apos;s Highlight</Text>
-          <Text style={s.note}>Choose a task or type a new one with a time.</Text>
-        </Pressable>
-      ) : (
-        <Text style={s.note}>Tomorrow&apos;s Highlight is picked in tonight&apos;s Reflect.</Text>
-      )}
-
-      {date > today && (
-        <Chip
-          label={rest ? 'Rest day ✓' : 'Mark as rest day'}
-          on={rest}
-          onPress={() => {
-            repo.setRestDay(date, !rest);
-            day.save(plan);
-          }}
-        />
-      )}
-
-      {unscheduled.length > 0 && (
-        <View style={s.card}>
-          <Text style={s.kicker}>Unscheduled</Text>
-          {unscheduled.map((i) => (
-            <Pressable key={i.id} accessibilityRole="button" onPress={() => setEditing({ item: i })}>
-              <Text style={s.text}>
-                {i.title} <Text style={s.note}>· moved {i.moveCount}× · tap to give it a time</Text>
-              </Text>
-            </Pressable>
-          ))}
+      {rest && date === today && (
+        // F13 TD-7
+        <View style={{ borderWidth: 1, borderStyle: 'dashed', borderColor: C.faint, borderRadius: R.card, padding: 16, alignItems: 'center', gap: 6 }}>
+          <Moon size={24} color={C.text} />
+          <Text style={s.headline}>Rest day</Text>
+          <Text style={[s.body, { color: C.muted, textAlign: 'center' }]}>Streaks pause today. Remove tasks you don&apos;t want alerts for.</Text>
+          <Btn small title="Undo rest day" onPress={toggleRest} style={{ alignSelf: 'center' }} />
         </View>
       )}
+      {highlight ? (
+        <HighlightCard item={highlight} onPress={() => setEditing({ item: highlight })} />
+      ) : date === today ? (
+        // F8: Reflect was skipped last night, so today's Highlight is picked here [S81, D56].
+        <View style={{ borderWidth: 1, borderStyle: 'dashed', borderColor: C.gold, borderRadius: R.card, padding: 14, gap: 6 }}>
+          <View style={[s.row, { gap: 6 }]}>
+            <Star size={14} color={C.gold} />
+            <Text style={[s.kicker, { color: C.gold }]}>No Highlight yet</Text>
+          </View>
+          <Text style={[s.body, { color: C.muted }]}>What matters most today? Pick before midnight to keep the streak.</Text>
+          <Btn small kind="primary" title="Set today's Highlight" onPress={() => setEditing({ highlight: true })} />
+        </View>
+      ) : (
+        <Text style={s.caption}>Tomorrow&apos;s Highlight is picked in tonight&apos;s Reflect.</Text>
+      )}
 
-      {/* F7: the Prayers block expands into one item per prayer, with a purple edge [D72]. */}
-      {timed.map((i) => {
-        const prayer = !!ctx.lib.activities.find((a) => a.id === i.activityId)?.prayer;
+      {timed.map((i, n) => {
+        const prayer = isPrayer(ctx, i);
+        const due = date === today && i.outcome === 'pending' && (i.actualStart || i.plannedStart! <= now);
         return (
-          <View key={i.id} style={[s.row, { flexWrap: 'nowrap', alignItems: 'flex-start' }]}>
-            <Text style={{ color: C.muted, width: 44, paddingTop: 12 }}>{hhmm(i.plannedStart!)}</Text>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => setEditing({ item: i })}
-              style={[s.card, { flex: 1 }, prayer && { borderLeftWidth: 3, borderLeftColor: C.purple }]}
-            >
-              <Text style={s.text}>{i.title}</Text>
-              <Text style={s.note}>
-                {prayer ? 'prayer · ' : ''}
-                {hhmm(i.plannedStart!)}–{hhmm(i.plannedEnd!)}
-                {i.outcome !== 'pending' ? ` · ${i.outcome}` : i.actualStart ? ` · started ${hhmm(i.actualStart)}` : ''}
-                {i.moveCount ? ` · moved ${i.moveCount}×` : ''}
-              </Text>
-              {flagged.has(i.id) && <Text style={{ color: C.orange, fontSize: 13 }}>⚠ overlaps another task</Text>}
-              {date === today && i.outcome === 'pending' && (
-                <Btn
-                  title={i.actualStart ? 'Done' : 'Start'}
-                  onPress={() => day.save(applyEvent(plan, { kind: i.actualStart ? 'done' : 'start', itemId: i.id, at: new Date() }))}
-                />
-              )}
-            </Pressable>
+          <View key={i.id} style={{ gap: 10 }}>
+            {n === nowAt && <NowLine />}
+            <TimelineRow time={hhmm(i.plannedStart!)} prayer={prayer} onPress={() => setEditing({ item: i })}>
+              <View style={[s.row, { justifyContent: 'space-between', flexWrap: 'nowrap' }]}>
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text style={[s.body, { fontSize: 14 }]}>{i.title}</Text>
+                  <Text style={s.caption}>
+                    {prayer ? 'prayer' : `${Math.round((+i.plannedEnd! - +i.plannedStart!) / 60_000)} min`}
+                    {i.moveCount ? ` · moved ${i.moveCount}x` : ''}
+                  </Text>
+                  {flagged.has(i.id) && <Text style={{ color: C.orange, fontSize: 12 }}>Overlaps another task</Text>}
+                </View>
+                {due && (
+                  <Btn
+                    small
+                    kind={i.actualStart ? 'primary' : 'secondary'}
+                    title={i.actualStart ? 'Done' : 'Start'}
+                    onPress={() => day.save(applyEvent(plan, { kind: i.actualStart ? 'done' : 'start', itemId: i.id, at: new Date() }))}
+                  />
+                )}
+              </View>
+            </TimelineRow>
           </View>
         );
       })}
-      {timed.length === 0 && unscheduled.length === 0 && <Text style={s.note}>Nothing planned. Add a task or set up Templates.</Text>}
+      {nowAt === -1 && timed.length > 0 && <NowLine />}
 
-      <Btn title="+ Add task" onPress={() => setEditing({})} />
-
-      <Modal visible={!!editing} animationType="slide" onRequestClose={() => setEditing(undefined)}>
-        {editing && <TaskEditor day={day} ctx={ctx} editing={editing} close={() => setEditing(undefined)} />}
-      </Modal>
-    </>
-  );
-}
-
-// Add / edit / move / delete one task in today's or tomorrow's plan; the template is not touched [S21, S22, D25].
-function TaskEditor({ day, ctx, editing, close }: { day: Day; ctx: PlanContext; editing: NonNullable<Editing>; close: () => void }) {
-  const { plan, date, today } = day;
-  const item = editing.item;
-  const [title, setTitle] = useState(item?.title ?? '');
-  const [activityId, setActivityId] = useState(item?.activityId);
-  const [start, setStart] = useState(item?.plannedStart ? hhmm(item.plannedStart) : '');
-  const [end, setEnd] = useState(item?.plannedEnd ? hhmm(item.plannedEnd) : '');
-  const [pickId, setPickId] = useState<string>();
-  const [prefill, setPrefill] = useState(0); // remounts the time fields when a chip fills them in
-  const lib = repo.library()!;
-  const valid = /^\d\d:\d\d$/;
-  const slot = () => (valid.test(start) && valid.test(end) ? slotOf(date, start, end) : undefined);
-  const done = (ok: boolean) => ok && close();
-
-  const submit = () => {
-    const sl = slot();
-    if (!sl) return Alert.alert('Set a start and end time.');
-    if (editing.highlight)
-      return done(day.save(setHighlight(plan, ctx, pickId ? { itemId: pickId, ...sl } : { title, activityId, ...sl })));
-    if (item) return done(day.save(editTask(plan, ctx, item.id, { title, slot: sl })));
-    done(day.save(addTask(plan, ctx, { title, activityId, ...sl })));
-  };
-
-  return (
-    <ScrollView contentContainerStyle={s.screen} keyboardShouldPersistTaps="handled">
-      <Text style={s.h1}>{editing.highlight ? "Today's Highlight" : item ? 'Edit task' : 'Add task'}</Text>
-      <Text style={s.note}>{dayTitle(date)} only. The template stays as it is.</Text>
-
-      {editing.highlight && (
+      {unscheduled.length > 0 && (
         <>
-          <Text style={s.text}>Pick a task</Text>
-          <View style={s.row}>
-            {plan.items.map((i) => (
-              <Chip
-                key={i.id}
-                label={i.title}
-                on={pickId === i.id}
-                onPress={() => {
-                  setPickId(i.id);
-                  setTitle(i.title);
-                  if (i.plannedStart) {
-                    setStart(hhmm(i.plannedStart));
-                    setEnd(hhmm(i.plannedEnd!));
-                    setPrefill((n) => n + 1);
-                  }
-                }}
-              />
+          <Text style={[s.kicker, { marginTop: 8 }]}>Unscheduled · moved from yesterday</Text>
+          <Group style={{ backgroundColor: C.s1 }}>
+            {unscheduled.map((i) => (
+              <Row key={i.id} label={i.title} value="Set time" onPress={() => setEditing({ item: i })} />
             ))}
-          </View>
-          <Text style={s.text}>or type a new one</Text>
+          </Group>
         </>
       )}
 
-      {!item && !pickId && (
-        <View style={s.row}>
-          {liveActivities(lib).map((a) => (
-            <Chip
-              key={a.id}
-              label={a.name}
-              on={activityId === a.id}
-              onPress={() => {
-                setActivityId(a.id);
-                setTitle(a.name);
-                if (valid.test(start)) {
-                  const e = new Date(atLocal(date, start, ctx.timeZone).getTime() + a.defaultDurationMin * MIN);
-                  setEnd(hhmm(e));
-                  setPrefill((n) => n + 1);
-                }
-              }}
-            />
-          ))}
-        </View>
+      {date > today && (
+        // F12 TD-6
+        <>
+          <Group style={{ backgroundColor: C.s1, marginTop: 4 }}>
+            <Row label={`Mark ${DAY_NAMES[weekday(date)]} as a rest day`} right={<Switch value={rest} onValueChange={toggleRest} trackColor={{ true: C.gold, false: C.s2 }} />} />
+          </Group>
+          <Text style={s.caption}>Rest days count neither for nor against streaks.</Text>
+        </>
       )}
-      <TextInput
-        style={s.input}
-        value={title}
-        onChangeText={(t) => {
-          setTitle(t);
-          setPickId(undefined);
-        }}
-        placeholder="What"
-        placeholderTextColor={C.muted}
-        accessibilityLabel="Task title"
-      />
-      <TimeField key={`s${prefill}`} label="Start" value={start} onChange={setStart} />
-      <TimeField key={`e${prefill}`} label="End" value={end} onChange={setEnd} />
-      <Btn title="Save" kind="primary" onPress={submit} />
 
-      {item && !item.activityId && (
-        // A one-off task, saved to the library with one tap [S22, D62].
-        <Btn
-          title="Save to library"
-          onPress={() => {
-            const sl = slot();
-            const r = saveOneOff(lib, title, sl ? Math.round((+sl.end - +sl.start) / MIN) : 30, repo.settings()!.defaultSounds.task);
-            if (typeof r === 'string') return Alert.alert(r);
-            repo.saveLibrary(r.lib);
-            done(day.save({ ...plan, items: plan.items.map((i) => (i.id === item.id ? { ...i, activityId: r.activity.id } : i)) }));
-          }}
-        />
+      <Btn title="+ Add task" onPress={() => setEditing({})} style={{ marginTop: 4 }} />
+      {onTomorrow && <Btn kind="text" title="Tomorrow's plan" onPress={onTomorrow} />}
+
+      {editing?.highlight && <HighlightSheet day={day} ctx={ctx} close={() => setEditing(undefined)} />}
+      {editing && !editing.highlight && (
+        <TaskSheet day={day} ctx={ctx} item={editing.item} close={() => setEditing(undefined)} />
       )}
-      {item && date === today && item.outcome === 'pending' && !item.actualStart && (
-        <Btn
-          title="Move to tomorrow"
-          onPress={() => {
-            const tomorrow = addDays(date, 1);
-            repo.savePlan(addMoved(planOf(tomorrow), [item]));
-            done(day.save(removeTask(plan, item.id)));
-          }}
-        />
-      )}
-      {item && <Btn title="Delete from this day" kind="danger" onPress={() => done(day.save(removeTask(plan, item.id)))} />}
-      <Btn title="Cancel" onPress={close} />
-    </ScrollView>
+    </>
   );
 }

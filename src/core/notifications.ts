@@ -1,6 +1,7 @@
+import { DateTime } from 'luxon';
 import { addDays, atLocal, dayCutoff, weekday, type FajrOf, type PlanDate, type Weekday } from './calendar';
 import { reviewCounts } from './reflect';
-import type { Library } from './library';
+import { ADHAN_SOUND, type Library } from './library';
 import type { DayPlan, PlanItem } from './plan';
 
 export type NotificationKind = 'headsup' | 'start' | 'nudge' | 'snooze' | 'reflect' | 'review' | 'warning';
@@ -43,6 +44,7 @@ const EXTRAS_HOURS = 36; // heads-ups and nudges only this far ahead [D17]
 const RESERVE = 4; // free slots for snoozes and the warning [D17]
 
 const plus = (d: Date, min: number) => new Date(d.getTime() + min * MIN);
+const fmt = (d: Date, tz: string, f = 'HH:mm') => DateTime.fromJSDate(d, { zone: tz }).setLocale('en-GB').toFormat(f);
 
 function taskAlerts(item: PlanItem, input: PlannerInput): WantedNotification[] {
   if (!item.plannedStart || item.unscheduled || item.outcome !== 'pending' || item.actualStart) return [];
@@ -52,15 +54,28 @@ function taskAlerts(item: PlanItem, input: PlannerInput): WantedNotification[] {
   // The Highlight always uses its own sound; a prayer's adhan plays only on the start alert [D24, D48, D75].
   const sound = (kind: NotificationKind) =>
     item.isHighlight ? input.sounds.highlight : prayer && kind !== 'start' ? input.sounds.task : own;
-  const alert = (kind: NotificationKind, n: number, at: Date, body: string, category?: Category): WantedNotification => ({
+  const alert = (kind: NotificationKind, n: number, at: Date, title: string, body: string, category?: Category): WantedNotification => ({
     id: `${item.id}:${kind}:${n}`,
     kind,
     at,
-    title: item.title,
+    title,
     body,
     soundId: sound(kind),
     category,
   });
+
+  // Wording from the frames F49-F51; the Highlight leads with its name [D78].
+  const start = item.plannedStart;
+  const hm = (d: Date) => fmt(d, input.timeZone);
+  const range = `${hm(start)} to ${hm(item.plannedEnd ?? start)}`;
+  const name = item.isHighlight ? 'Highlight' : item.title;
+  const timing = input.lib.entries.find((e) => e.id === item.entryId)?.timing;
+  const around =
+    typeof timing === 'object' && timing.offsetMin !== 0
+      ? ` · ${Math.abs(timing.offsetMin)} min ${timing.offsetMin > 0 ? 'after' : 'before'} ${timing.prayer[0].toUpperCase()}${timing.prayer.slice(1)}`
+      : '';
+  const now = prayer ? `${own === ADHAN_SOUND ? 'Adhan' : 'Prayer'} · ${hm(start)}` : item.isHighlight ? `${item.title} · until ${hm(item.plannedEnd ?? start)}` : range;
+  const nudge = `Still on for ${item.title}?`;
 
   const n = item.snoozeCount;
   if (n > 0) {
@@ -69,16 +84,15 @@ function taskAlerts(item: PlanItem, input: PlannerInput): WantedNotification[] {
     if (!item.snoozedAt) return [];
     const snoozed = plus(item.snoozedAt, SNOOZE_MIN);
     return [
-      alert('snooze', n, snoozed, 'Snoozed: time to start', n >= MAX_SNOOZES ? 'task-final' : 'task'),
-      alert('nudge', n, plus(snoozed, SNOOZE_MIN), 'Did you start?', n >= MAX_SNOOZES ? 'task-final' : 'task'),
+      alert('snooze', n, snoozed, `${name} · now`, `Snoozed · ${now}`, n >= MAX_SNOOZES ? 'task-final' : 'task'),
+      alert('nudge', n, plus(snoozed, SNOOZE_MIN), nudge, 'Snoozed 10 min ago.', n >= MAX_SNOOZES ? 'task-final' : 'task'),
     ];
   }
-  const start = item.plannedStart;
   // A prayer has no heads-up: the adhan at its time, then the nudge [D75].
   return [
-    ...(prayer ? [] : [alert('headsup', 0, plus(start, -5), 'Starts in 5 min')]),
-    alert('start', 0, start, 'Time to start', 'task'),
-    alert('nudge', 0, plus(start, 10), 'Did you start?', 'task'),
+    ...(prayer ? [] : [alert('headsup', 0, plus(start, -5), `${name} in 5 min`, item.isHighlight ? `${item.title} · ${range}` : `${range}${around}`)]),
+    alert('start', 0, start, `${name} · now`, now, 'task'),
+    alert('nudge', 0, plus(start, 10), nudge, 'Started 10 min ago on your plan.', 'task'),
   ];
 }
 
@@ -91,7 +105,7 @@ function reminders(input: PlannerInput): WantedNotification[] {
     let reflectAt = atLocal(p.date, time, tz);
     if (reflectAt < input.fajrOf(p.date)) reflectAt = atLocal(addDays(p.date, 1), time, tz);
     if (!input.reflectedDates.includes(p.date))
-      out.push({ id: `${p.date}:reflect:0`, kind: 'reflect', at: reflectAt, title: 'Reflect', body: 'Close your day', soundId: sounds.reflect, category: 'reflect' });
+      out.push({ id: `${p.date}:reflect:0`, kind: 'reflect', at: reflectAt, title: 'Time to reflect', body: "2 min to close today and pick tomorrow's Highlight.", soundId: sounds.reflect, category: 'reflect' });
     // The review normally runs as Reflect's last step; it gets its own reminder only at a different time [D35].
     if (weekday(p.date) === input.weeklyReviewDay && !input.reviewedDates.includes(p.date) && reviewCounts(p.date, input.firstDay)) {
       const reviewAt = atLocal(p.date, input.weeklyReviewTime, tz);
@@ -146,7 +160,7 @@ export function planNotifications(input: PlannerInput): WantedNotification[] {
       kind: 'warning',
       at: last.at,
       title: 'Open Mustamer',
-      body: 'Alerts run out after this. Open the app to schedule more.',
+      body: `Alerts run out after ${fmt(last.at, input.timeZone, 'cccc')}. Open the app to keep them coming.`,
       soundId: input.sounds.task,
     });
   return wanted;

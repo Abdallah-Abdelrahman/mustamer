@@ -81,7 +81,7 @@ export function drift(i: PlanItem): string {
     const d = mins(i.actualEnd.getTime() - i.actualStart.getTime() - (i.plannedEnd.getTime() - i.plannedStart.getTime()));
     if (d !== 0) parts.push(`ran ${Math.abs(d)} min ${d > 0 ? 'over' : 'short'}`);
   }
-  return parts.join(', ');
+  return parts.join(' · ');
 }
 
 // Fix times or the outcome by hand in Action [D19].

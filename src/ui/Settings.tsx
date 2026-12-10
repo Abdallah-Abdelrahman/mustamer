@@ -1,23 +1,29 @@
+import { X } from 'lucide-react-native';
 import { useState } from 'react';
-import { Alert, ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
+import app from '../../app.json';
 import { exportBackup, pickBackup, restoreBackup } from '../adapters/backup';
 import { refresh } from '../adapters/refresh';
 import { systemClock } from '../adapters/systemClock';
 import { describeBackup } from '../core/backup';
 import { addDays, localDate } from '../core/calendar';
+import { nearestCity } from '../core/cities';
 import type { Settings as SettingsT } from '../core/repository';
 import { BUILTIN_SOUNDS } from '../core/sounds';
 import { repo, rows } from './db';
-import { Btn, Chip, DayChoice, LocationField, MethodChoice, SoundChoice, TimeField } from './fields';
-import { s } from './theme';
+import { DAY_OPTIONS, groupOnScreen, LocationField, METHODS, MethodChoice, PickRow, PickSheet, SoundRow } from './fields';
+import { confirm, ErrorText, Group, Kicker, Row, Sheet, TimeRow } from './kit';
+import { C, s } from './theme';
 
-const fmt = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
+const fmt = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '');
 
-// Only the D43 items [S69]. Every change is saved right away.
-// onRestored: the whole database was replaced, so the app reloads everything.
+// F45-F47 ST-1 to ST-3: only the D43 items, grouped rows [S69]. Every change is saved right away.
+// onRestored: the whole database was replaced, so the app reloads everything (F48 toast).
 export default function Settings({ onClose, onRestored }: { onClose: () => void; onRestored: () => void }) {
   const [st, setSt] = useState(() => repo.settings()!);
   const [rest, setRest] = useState(() => repo.restDays());
+  const [open, setOpen] = useState<'location' | 'method' | 'rest'>();
+  const [error, setError] = useState('');
   const set = (patch: Partial<SettingsT>) => {
     const next = { ...st, ...patch };
     repo.saveSettings(next);
@@ -26,65 +32,111 @@ export default function Settings({ onClose, onRestored }: { onClose: () => void;
   };
   const sounds = [...BUILTIN_SOUNDS, ...repo.sounds()];
   const today = localDate(new Date(), systemClock.timeZone);
-  const days = [...new Set([...Array.from({ length: 14 }, (_, i) => addDays(today, i)), ...rest.filter((d) => d >= today)])].sort();
-  const fail = (title: string) => (e: unknown) => Alert.alert(title, e instanceof Error ? e.message : String(e));
+  const upcoming = rest.filter((d) => d >= today);
+  const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
+  const where = st.locationMode === 'manual' && st.manualCity ? st.manualCity.split(', ')[0] : `${nearestCity(st.coordinates)} · GPS`;
 
   const importBackup = async () => {
+    setError('');
     const picked = await pickBackup();
     if (!picked) return;
-    if (typeof picked === 'string') return Alert.alert("Can't use this file", picked);
-    Alert.alert('Replace all data?', `${describeBackup(picked.backup)}\n\nEverything in Mustamer now is replaced. This can't be undone.`, [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Replace', style: 'destructive', onPress: () => restoreBackup(rows, picked).then(onRestored).catch(fail('Restore failed')) },
-    ]);
+    if (typeof picked === 'string') return setError(picked);
+    confirm('Replace all data?', `${describeBackup(picked.backup)}\nEverything in Mustamer now is replaced. This can't be undone.`, 'Replace', () =>
+      restoreBackup(rows, picked).then(onRestored).catch(fail),
+    );
   };
 
   return (
-    <ScrollView contentContainerStyle={s.screen} keyboardShouldPersistTaps="handled">
+    <ScrollView style={{ backgroundColor: C.bg }} contentContainerStyle={s.screen} keyboardShouldPersistTaps="handled">
       <View style={[s.row, { justifyContent: 'space-between' }]}>
-        <Text style={s.h1}>Settings</Text>
-        <Btn title="Done" onPress={onClose} />
+        <Text style={s.title}>Settings</Text>
+        <Pressable accessibilityRole="button" onPress={onClose}>
+          <Text style={{ color: C.gold, fontSize: 17, fontWeight: '700' }}>Done</Text>
+        </Pressable>
       </View>
 
-      <Text style={s.h2}>Reflect</Text>
-      <TimeField label="Evening Reflect at" value={st.reflectTime} onChange={(v) => set({ reflectTime: v })} />
+      <Kicker>Reflect</Kicker>
+      <Group style={groupOnScreen}>
+        <TimeRow label="Evening Reflect" value={st.reflectTime} onChange={(v) => set({ reflectTime: v })} />
+      </Group>
 
-      <Text style={s.h2}>Weekly review</Text>
-      <DayChoice value={st.weeklyReviewDay} onChange={(d) => set({ weeklyReviewDay: d })} />
-      <TimeField label="Weekly review at" value={st.weeklyReviewTime} onChange={(v) => set({ weeklyReviewTime: v })} />
+      <Kicker>Weekly review</Kicker>
+      <Group style={groupOnScreen}>
+        <PickRow label="Day" options={DAY_OPTIONS} value={st.weeklyReviewDay} onChange={(d) => set({ weeklyReviewDay: d })} />
+        <TimeRow label="Time" sheetTitle="Weekly review" value={st.weeklyReviewTime} onChange={(v) => set({ weeklyReviewTime: v })} />
+      </Group>
 
-      <Text style={s.h2}>Prayer times</Text>
-      <LocationField value={st} onChange={(p) => set({ ...p, coordinates: p.coordinates ?? st.coordinates })} />
-      <MethodChoice value={st.prayerMethod} location={st.coordinates} onChange={(m) => set({ prayerMethod: m })} />
+      <Kicker>Prayer times</Kicker>
+      <Group style={groupOnScreen}>
+        <Row label="Location" value={where} onPress={() => setOpen('location')} />
+        <Row label="Method" value={METHODS.find(([m]) => m === st.prayerMethod)?.[1]} onPress={() => setOpen('method')} />
+      </Group>
 
-      <Text style={s.h2}>Default sounds</Text>
-      {(['task', 'highlight', 'reflect'] as const).map((k) => (
-        <View key={k} style={{ gap: 6 }}>
-          <Text style={s.text}>{{ task: 'Tasks', highlight: 'Highlight', reflect: 'Reflect' }[k]}</Text>
-          <SoundChoice value={st.defaultSounds[k]} sounds={sounds} onChange={(id) => set({ defaultSounds: { ...st.defaultSounds, [k]: id } })} />
-        </View>
-      ))}
+      <Kicker>Default sounds</Kicker>
+      <Group style={groupOnScreen}>
+        {(['task', 'highlight', 'reflect'] as const).map((k) => (
+          <SoundRow key={k} label={{ task: 'Tasks', highlight: 'Highlight', reflect: 'Reflect' }[k]} value={st.defaultSounds[k]} sounds={sounds} onChange={(id) => set({ defaultSounds: { ...st.defaultSounds, [k]: id } })} />
+        ))}
+      </Group>
 
-      <Text style={s.h2}>Rest days</Text>
-      <Text style={s.note}>A rest day counts neither for nor against a streak. Its alerts still fire unless you remove its tasks.</Text>
-      <View style={s.row}>
-        {days.map((d) => (
-          <Chip
+      <Kicker>Rest days</Kicker>
+      <Group style={groupOnScreen}>
+        {upcoming.map((d) => (
+          <Row
             key={d}
             label={fmt(d)}
-            on={rest.includes(d)}
-            onPress={() => {
-              repo.setRestDay(d, !rest.includes(d));
-              setRest(repo.restDays());
-            }}
+            right={
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Remove ${fmt(d)}`}
+                onPress={() => {
+                  repo.setRestDay(d, false);
+                  setRest(repo.restDays());
+                }}
+              >
+                <X size={18} color={C.muted} />
+              </Pressable>
+            }
           />
         ))}
-      </View>
+        <Row label="+ Add rest day" onPress={() => setOpen('rest')} />
+      </Group>
+      <Text style={s.caption}>Streaks pause on rest days. Alerts still fire.</Text>
 
-      <Text style={s.h2}>Backup</Text>
-      <Text style={s.note}>One file with all your data and imported sounds. Save it to Files or iCloud Drive.</Text>
-      <Btn title="Export backup" onPress={() => exportBackup(rows).catch(fail('Export failed'))} />
-      <Btn title="Import backup" kind="danger" onPress={() => importBackup().catch(fail('Import failed'))} />
+      <Kicker>Backup</Kicker>
+      <Group style={groupOnScreen}>
+        <Row label="Export backup" onPress={() => exportBackup(rows).catch(fail)} />
+        <Row label="Import backup" labelColor={C.red} onPress={() => importBackup().catch(fail)} />
+      </Group>
+      <ErrorText>{error}</ErrorText>
+      <Text style={s.caption}>One file with all data and imported sounds. Save it to Files or iCloud Drive.</Text>
+      <Text style={[s.caption, { textAlign: 'center', marginTop: 16 }]}>Mustamer {app.expo.version}</Text>
+
+      {open === 'location' && (
+        <Sheet title="Location" onCancel={() => setOpen(undefined)} action={{ label: 'Done', onPress: () => setOpen(undefined) }}>
+          <LocationField value={st} onChange={(p) => set({ ...p, coordinates: p.coordinates ?? st.coordinates })} />
+        </Sheet>
+      )}
+      {open === 'method' && (
+        <Sheet title="Method" onCancel={() => setOpen(undefined)} action={{ label: 'Done', onPress: () => setOpen(undefined) }}>
+          <MethodChoice value={st.prayerMethod} location={st.coordinates} onChange={(m) => set({ prayerMethod: m })} />
+        </Sheet>
+      )}
+      {open === 'rest' && (
+        <PickSheet
+          title="Add rest day"
+          options={Array.from({ length: 14 }, (_, i) => addDays(today, i))
+            .filter((d) => !rest.includes(d))
+            .map((d) => [d, fmt(d)] as [string, string])}
+          value=""
+          onCancel={() => setOpen(undefined)}
+          onPick={(d) => {
+            if (d) repo.setRestDay(d, true);
+            setRest(repo.restDays());
+            setOpen(undefined);
+          }}
+        />
+      )}
     </ScrollView>
   );
 }
