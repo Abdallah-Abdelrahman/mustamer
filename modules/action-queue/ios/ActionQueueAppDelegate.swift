@@ -66,7 +66,11 @@ final class TaskActionHandler: NotificationDelegate {
         center.removePendingNotificationRequests(withIdentifiers: followUps.map(\.identifier))
         if action == "snooze" && n < Self.maxSnoozes {
           let nudge = followUps.first { $0.identifier.hasPrefix("\(item):nudge:") }?.content ?? request.content
-          Self.schedule(center, "\(item):snooze:\(n + 1)", request.content, after: Self.snoozeSeconds, snoozes: n + 1, done)
+          // The snoozed alert keeps the tapped text but takes the nudge's sound: a prayer's adhan plays only
+          // at the prayer time, its snooze uses the task sound [D75]. Same sound as before for other tasks.
+          let snoozed = request.content.mutableCopy() as? UNMutableNotificationContent
+          snoozed?.sound = nudge.sound
+          Self.schedule(center, "\(item):snooze:\(n + 1)", snoozed ?? request.content, after: Self.snoozeSeconds, snoozes: n + 1, done)
           Self.schedule(center, "\(item):nudge:\(n + 1)", nudge, after: 2 * Self.snoozeSeconds, snoozes: n + 1, done)
         }
         done.leave()
