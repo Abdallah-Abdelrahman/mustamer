@@ -138,3 +138,10 @@ export function cityLocation(country: string, city: string): { manualCity: strin
   const row = LIST.find(([c, n]) => c === country && n === city);
   return row && { manualCity: `${city}, ${country}`, coordinates: { latitude: row[2], longitude: row[3] } };
 }
+
+// The bundled city closest to a GPS fix, for the "Riyadh · GPS" label [D69]. Longitude is scaled by cos(latitude).
+export function nearestCity({ latitude, longitude }: Location): string {
+  const k = Math.cos((latitude * Math.PI) / 180);
+  const d = ([, , lat, lon]: (typeof LIST)[number]) => (lat - latitude) ** 2 + ((lon - longitude) * k) ** 2;
+  return LIST.reduce((a, b) => (d(b) < d(a) ? b : a))[1];
+}
