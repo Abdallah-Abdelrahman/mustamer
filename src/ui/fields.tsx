@@ -136,7 +136,7 @@ const METHODS: [PrayerMethod, string][] = [
   ['MoonsightingCommittee', 'Moonsighting Committee'],
 ];
 
-const hhmm = (d: Date) => d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+export const hhmm = (d: Date) => d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
 
 // Today's times for the chosen method, so I can compare with my mosque [D43].
 export function MethodChoice({ value, location, onChange }: { value: PrayerMethod; location?: Location; onChange: (m: PrayerMethod) => void }) {
