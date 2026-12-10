@@ -2,6 +2,7 @@ import { DateTime } from 'luxon';
 import { drainQueue, settle } from './actions';
 import type { QueuedAction } from './actionQueue';
 import { addDays, localDate, type PlanDate } from './calendar';
+import { foldPrayers } from './library';
 import type { PlannerInput } from './notifications';
 import { buildPlan, syncTemplate, type DayPlan } from './plan';
 import { prayerTimes } from './prayer';
@@ -17,8 +18,10 @@ export const LATER_MIN = 30; // "Later" on the Reflect reminder [D10]
 // Undefined before first run (nothing is read from the queue then).
 export function prepareWindow(repo: Repository, queue: QueuedAction[], now: Date, timeZone: string): PlannerInput | undefined {
   const settings = repo.settings();
-  const lib = repo.library();
-  if (!settings || !lib) return undefined;
+  const stored = repo.library();
+  if (!settings || !stored) return undefined;
+  const lib = foldPrayers(stored); // v1.0 prayers into the Prayers block, once [D71]
+  if (lib !== stored) repo.saveLibrary(lib);
   const prayersOn = (date: PlanDate) => prayerTimes(date, settings.coordinates, settings.prayerMethod);
   const today = localDate(now, timeZone);
 
@@ -48,7 +51,6 @@ export function prepareWindow(repo: Repository, queue: QueuedAction[], now: Date
     plans: plans.filter((p) => p.date >= addDays(today, -1)), // yesterday: a Reflect reminder after midnight
     lib,
     fajrOf: (date) => prayersOn(date).fajr,
-    importedSoundIds: repo.sounds().map((s) => s.id),
     sounds: settings.defaultSounds,
     reflectTime: settings.reflectTime,
     reflectOverride: settings.reflectOverride,

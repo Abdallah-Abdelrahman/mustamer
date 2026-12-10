@@ -24,7 +24,6 @@ export type PlannerInput = {
   plans: DayPlan[]; // the window: today and the next days (about 5 with 8 tasks a day)
   lib: Library;
   fajrOf: FajrOf;
-  importedSoundIds: string[]; // an imported sound on a prayer activity is an adhan clip [D48]
   sounds: { task: string; highlight: string; reflect: string };
   reflectTime: string; // 'HH:MM'
   reflectOverride?: { date: PlanDate; time: string };
@@ -49,10 +48,10 @@ function taskAlerts(item: PlanItem, input: PlannerInput): WantedNotification[] {
   if (!item.plannedStart || item.unscheduled || item.outcome !== 'pending' || item.actualStart) return [];
   const activity = input.lib.activities.find((a) => a.id === item.activityId);
   const own = activity?.soundId ?? input.sounds.task;
-  const adhan = !!activity?.prayer && input.importedSoundIds.includes(own);
-  // The Highlight always uses its own sound; an adhan plays only on the start alert [D24, D48].
+  const prayer = !!activity?.prayer && !item.isHighlight;
+  // The Highlight always uses its own sound; a prayer's adhan plays only on the start alert [D24, D48, D75].
   const sound = (kind: NotificationKind) =>
-    item.isHighlight ? input.sounds.highlight : adhan && kind !== 'start' ? input.sounds.task : own;
+    item.isHighlight ? input.sounds.highlight : prayer && kind !== 'start' ? input.sounds.task : own;
   const alert = (kind: NotificationKind, n: number, at: Date, body: string, category?: Category): WantedNotification => ({
     id: `${item.id}:${kind}:${n}`,
     kind,
@@ -75,8 +74,9 @@ function taskAlerts(item: PlanItem, input: PlannerInput): WantedNotification[] {
     ];
   }
   const start = item.plannedStart;
+  // A prayer has no heads-up: the adhan at its time, then the nudge [D75].
   return [
-    alert('headsup', 0, plus(start, -5), 'Starts in 5 min'),
+    ...(prayer ? [] : [alert('headsup', 0, plus(start, -5), 'Starts in 5 min')]),
     alert('start', 0, start, 'Time to start', 'task'),
     alert('nudge', 0, plus(start, 10), 'Did you start?', 'task'),
   ];

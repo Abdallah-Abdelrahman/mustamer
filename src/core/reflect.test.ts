@@ -34,7 +34,7 @@ test('a Reflect after midnight counts for the day before and sets up the next da
   const repo = createRepository(memoryRows());
   const plan: DayPlan = { date: fri, status: 'built', droppedEntryIds: [], items: [item('read', '09:00'), item('write', '10:00', true)] };
   repo.savePlan(plan);
-  const ctx: ReflectContext = { now: at(sat, '00:30'), timeZone: tz, lib: seedLibrary('S1'), prayersOf: t, weeklyReviewDay: 'fri', firstDay: fri };
+  const ctx: ReflectContext = { now: at(sat, '00:30'), timeZone: tz, lib: seedLibrary(), prayersOf: t, weeklyReviewDay: 'fri', firstDay: fri };
   const counted = { badges: 0, refresh: 0 };
 
   let d: ReflectDraft = ok(startReflect(repo, ctx));
@@ -66,7 +66,8 @@ test('a Reflect after midnight counts for the day before and sets up the next da
   ]);
   const tomorrow = repo.plan(sat)!;
   expect(tomorrow.status).toBe('built');
-  expect(tomorrow.items.map((i) => [i.title, i.unscheduled, i.isHighlight])).toEqual([
+  expect(tomorrow.items.filter((i) => i.activityId?.startsWith('prayer-')).map((i) => i.title)).toEqual(['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha']);
+  expect(tomorrow.items.filter((i) => !i.activityId?.startsWith('prayer-')).map((i) => [i.title, i.unscheduled, i.isHighlight])).toEqual([
     ['read', true, false],
     ['Ship T8', false, true],
   ]);

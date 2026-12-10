@@ -10,6 +10,7 @@ import {
   copyDay,
   deleteActivity,
   entryDuration,
+  JUMUAH_ID,
   liveActivities,
   removeEntry,
   updateActivity,
@@ -27,6 +28,8 @@ import { Btn, Chip, DayChoice, hhmm, SoundChoice, TimeField } from './fields';
 import { C, s } from './theme';
 
 const DAY: Record<Weekday, string> = { sat: 'Sat', sun: 'Sun', mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri' };
+const DAY_FULL: Record<Weekday, string> = { sat: 'Saturday', sun: 'Sunday', mon: 'Monday', tue: 'Tuesday', wed: 'Wednesday', thu: 'Thursday', fri: 'Friday' };
+const soundName = (id: string) => [...BUILTIN_SOUNDS, ...repo.sounds()].find((x) => x.id === id)?.name ?? 'sound';
 const PRAYERS: [Prayer, string][] = [
   ['fajr', 'Fajr'],
   ['dhuhr', 'Dhuhr'],
@@ -56,6 +59,7 @@ export default function Templates({ onSettings }: { onSettings: () => void }) {
   const [activity, setActivity] = useState<Activity | 'new'>();
   const [entry, setEntry] = useState<TemplateEntry | 'new'>();
   const [copyTo, setCopyTo] = useState<Weekday[]>([]);
+  const [libraryOpen, setLibraryOpen] = useState(false);
   // Every change saves and refreshes plans and alerts [spec module 4].
   const save = (r: Library | string) => {
     if (typeof r === 'string') {
@@ -94,6 +98,8 @@ export default function Templates({ onSettings }: { onSettings: () => void }) {
           setCopyTo([]);
         }}
       />
+      <PrayersBlock lib={lib} save={save} />
+      <Text style={s.kicker}>{DAY_FULL[day]}</Text>
       {entries.map(({ e, at }) => (
         <Pressable key={e.id} accessibilityRole="button" onPress={() => setEntry(e)} style={s.card}>
           <Text style={s.text}>{nameOf(e.activityId)}</Text>
@@ -127,20 +133,33 @@ export default function Templates({ onSettings }: { onSettings: () => void }) {
         </View>
       )}
 
-      <Text style={s.h2}>Activity library</Text>
-      {liveActivities(lib).map((a) => (
-        <Pressable key={a.id} accessibilityRole="button" onPress={() => setActivity(a)} style={s.card}>
-          <Text style={s.text}>{a.name}</Text>
-          <Text style={s.note}>
-            {a.defaultDurationMin} min · {[...BUILTIN_SOUNDS, ...repo.sounds()].find((x) => x.id === a.soundId)?.name ?? 'sound'}
-            {a.prayer ? ' · prayer' : ''}
-          </Text>
-        </Pressable>
-      ))}
-      <Btn title="+ New activity" onPress={() => setActivity('new')} />
+      {/* F37: the library is one row here and opens its own screen (F41). */}
+      <Pressable accessibilityRole="button" onPress={() => setLibraryOpen(true)} style={[s.card, s.row, { justifyContent: 'space-between' }]}>
+        <Text style={s.text}>Activity library</Text>
+        <Text style={s.note}>{liveActivities(lib).length}</Text>
+      </Pressable>
 
-      <Modal visible={!!activity} animationType="slide" onRequestClose={() => setActivity(undefined)}>
-        {activity && <ActivityEditor lib={lib} activity={activity === 'new' ? undefined : activity} save={save} close={() => setActivity(undefined)} />}
+      <Modal visible={libraryOpen} animationType="slide" onRequestClose={() => setLibraryOpen(false)}>
+        {/* F41: the Prayers block is one item, then your activities with length and sound [D71]. */}
+        <ScrollView contentContainerStyle={s.screen}>
+          <Text style={s.kicker}>Templates</Text>
+          <Text style={s.h1}>Library</Text>
+          <PrayersBlock lib={lib} save={save} />
+          <Text style={s.kicker}>Activities</Text>
+          {liveActivities(lib).map((a) => (
+            <Pressable key={a.id} accessibilityRole="button" onPress={() => setActivity(a)} style={s.card}>
+              <Text style={s.text}>{a.name}</Text>
+              <Text style={s.note}>
+                {a.defaultDurationMin}m · {soundName(a.soundId)}
+              </Text>
+            </Pressable>
+          ))}
+          <Btn title="+ New activity" onPress={() => setActivity('new')} />
+          <Btn title="Close" onPress={() => setLibraryOpen(false)} />
+        </ScrollView>
+        <Modal visible={!!activity} animationType="slide" onRequestClose={() => setActivity(undefined)}>
+          {activity && <ActivityEditor lib={lib} activity={activity === 'new' ? undefined : activity} save={save} close={() => setActivity(undefined)} />}
+        </Modal>
       </Modal>
       <Modal visible={!!entry} animationType="slide" onRequestClose={() => setEntry(undefined)}>
         {entry && <EntryEditor lib={lib} day={day} entry={entry === 'new' ? undefined : entry} save={save} close={() => setEntry(undefined)} />}
@@ -150,6 +169,85 @@ export default function Templates({ onSettings }: { onSettings: () => void }) {
 }
 
 type Save = (r: Library | string) => boolean;
+
+// F37 / F41: the pinned Prayers block card. It opens the block sheet (F44); it has no delete [D71].
+function PrayersBlock({ lib, save }: { lib: Library; save: Save }) {
+  const [open, setOpen] = useState(false);
+  const sound = lib.activities.find((a) => a.prayer)?.soundId ?? '';
+  return (
+    <>
+      <Pressable accessibilityRole="button" onPress={() => setOpen(true)} style={[s.card, { borderLeftWidth: 3, borderLeftColor: C.purple }]}>
+        <Text style={[s.text, { fontWeight: '700' }]}>Prayers</Text>
+        <Text style={s.note}>5 at their times · {soundName(sound)} · every day</Text>
+      </Pressable>
+      <Modal visible={open} animationType="slide" onRequestClose={() => setOpen(false)}>
+        {open && <PrayersSheet lib={lib} save={save} close={() => setOpen(false)} />}
+      </Modal>
+    </>
+  );
+}
+
+// F44: length per prayer, Jumu'ah on Fridays, one alert sound for all five. The adhan plays at the prayer
+// time with no heads-up; the nudge 10 min later uses the default task sound [D73-D76].
+function PrayersSheet({ lib, save, close }: { lib: Library; save: Save; close: () => void }) {
+  const prayers = lib.activities.filter((a) => a.prayer);
+  const [minutes, setMinutes] = useState<Record<string, string>>(() => Object.fromEntries(prayers.map((a) => [a.id, String(a.defaultDurationMin)])));
+  const [sound, setSound] = useState(prayers[0]?.soundId ?? '');
+  const [sounds, setSounds] = useState(() => [...BUILTIN_SOUNDS, ...repo.sounds()]);
+  const st = repo.settings()!;
+  const times = prayerTimes(localDate(new Date(), systemClock.timeZone), st.coordinates, st.prayerMethod);
+  const submit = () => {
+    let next: Library | string = lib;
+    for (const a of prayers) if (typeof next !== 'string') next = updateActivity(next, a.id, { defaultDurationMin: Number(minutes[a.id]), soundId: sound });
+    if (save(next)) close();
+  };
+
+  return (
+    <ScrollView contentContainerStyle={s.screen} keyboardShouldPersistTaps="handled">
+      <View style={[s.row, { justifyContent: 'space-between' }]}>
+        <Btn title="Cancel" onPress={close} />
+        <Text style={s.h2}>Prayers</Text>
+        <Btn title="Save" kind="primary" onPress={submit} />
+      </View>
+      <Text style={s.note}>On every day at the calculated times.</Text>
+      {prayers.map((a) => (
+        <View key={a.id} style={[s.card, s.row, { justifyContent: 'space-between', alignItems: 'center' }]}>
+          <Text style={s.text}>{a.id === JUMUAH_ID ? `${a.name} (Fri)` : a.name}</Text>
+          <View style={[s.row, { alignItems: 'center' }]}>
+            <Text style={s.note}>{a.id === JUMUAH_ID ? 'replaces Dhuhr' : hhmm(times[a.prayer!])}</Text>
+            <TextInput
+              style={[s.input, { width: 56 }]}
+              value={minutes[a.id]}
+              onChangeText={(v) => setMinutes({ ...minutes, [a.id]: v })}
+              keyboardType="number-pad"
+              accessibilityLabel={`${a.name} length in minutes`}
+            />
+            <Text style={s.note}>m</Text>
+          </View>
+        </View>
+      ))}
+      <Text style={s.text}>Alert sound (tap to hear)</Text>
+      <SoundChoice value={sound} sounds={sounds} onChange={setSound} />
+      {/* An imported clip can replace the adhan [D46, D74]. */}
+      <Btn
+        title="Import a sound from Files"
+        onPress={() =>
+          importSound(repo)
+            .then((snd) => {
+              if (!snd) return;
+              setSounds([...BUILTIN_SOUNDS, ...repo.sounds()]);
+              setSound(snd.id);
+            })
+            .catch((e) => Alert.alert(String(e?.message ?? e)))
+        }
+      />
+      <View style={[s.card, s.row, { justifyContent: 'space-between' }]}>
+        <Text style={s.text}>Nudge if not started</Text>
+        <Text style={s.note}>{soundName(st.defaultSounds.task)}</Text>
+      </View>
+    </ScrollView>
+  );
+}
 
 // Name, duration and sound live on the activity, so one edit reaches every weekday [S9, S10, D45].
 function ActivityEditor({ lib, activity, save, close }: { lib: Library; activity?: Activity; save: Save; close: () => void }) {
@@ -174,7 +272,7 @@ function ActivityEditor({ lib, activity, save, close }: { lib: Library; activity
       />
       <Text style={s.note}>Sound (tap to hear)</Text>
       <SoundChoice value={sound} sounds={sounds} onChange={setSound} />
-      {/* Any audio from Files, such as an adhan clip for a prayer: plays on its start alert only [S66, S67, D46, D48]. */}
+      {/* Any audio from Files [S66, S67, D46]. */}
       <Btn
         title="Import a sound from Files"
         onPress={() =>
@@ -255,10 +353,7 @@ function EntryEditor({ lib, day, entry, save, close }: { lib: Library; day: Week
             key={a.id}
             label={a.name}
             on={activityId === a.id}
-            onPress={() => {
-              setActivityId(a.id);
-              if (a.prayer && !entry) setPrayer(a.prayer); // a prayer activity starts "at" its prayer
-            }}
+            onPress={() => setActivityId(a.id)}
           />
         ))}
       </View>

@@ -65,7 +65,7 @@ Mustamer is a personal iPhone app based on the *Make Time* method: Highlight, th
 13. As the user, I want to add an activity at a prayer-relative time, for example "30 min after Asr" or "at Fajr", so that it follows the prayer schedule as it shifts [D12].
 14. As the user, I want to override an activity's duration within one template, so that "Gym" can be 45 min on Saturday and 30 min on Monday [D45].
 15. As the user, I want to copy one day's template to other days, so that similar days take seconds to set up [D11].
-16. As the user, I want prayer activities to be optional entries I add, not forced ones, so that the plan contains only what I choose [D12]. The library starts with the five mandatory prayers already defined (Fajr, Dhuhr, Asr, Maghrib, Isha, each linked to its time), templates start empty, and nothing else is pre-filled [D61, D63].
+16. As the user, I want the five prayers as one built-in **Prayers block**, pinned on every weekday's template, that can't be deleted or copied away, so that I never have to set them up [D71]. In Plan and Action it expands into Fajr, Dhuhr, Asr, Maghrib and Isha at their calculated times [D72]. The length of each prayer is set inside the block (default 15 min) [D73]. On Fridays, Dhuhr is Jumu'ah at the same time, 45 min by default [D76]. The block's sound is the built-in Adhan by default and can be swapped for an imported clip [D74]. Other activities can still be placed around a prayer. Templates start empty apart from the block, and nothing else is pre-filled [D61]. Prayers count like tasks: Start, Skip, missed, Reflect, Zero-Skip Day and Fajr x7 [D77].
 86. As the user, I want to delete an activity after a confirmation that shows where it's used (for example "used on Sat, Mon, Wed"), which removes it from those templates and future plans while past days keep it under its old name, so that cleanup never breaks my history or stats [D62].
 
 ### Daily plan (Plan tab)
@@ -79,7 +79,7 @@ Mustamer is a personal iPhone app based on the *Make Time* method: Highlight, th
 24. As the user, I want to see the week strip card above the tabs, showing my Highlight and Reflect streak counts and each day of this Saturday-to-Friday week (done, freeze, rest, today), so that I see my consistency every time I open the app [D30, D31].
 
 ### Notifications
-25. As the user, I want a heads-up notification 5 minutes before each task, so that I can wrap up what I'm doing [D7].
+25. As the user, I want a heads-up notification 5 minutes before each task, so that I can wrap up what I'm doing [D7]. Prayers have no heads-up: the adhan plays at the prayer time, and one nudge 10 min later uses the default task sound, so 2 alerts per prayer [D75].
 26. As the user, I want an alert at each task's start time with Start, Snooze 10 min and Skip buttons that save my tap without opening the app, so that I can respond from the lock screen [D13, D55].
 27. As the user, I want one nudge 10 minutes after start if I didn't tap Start, with Start, Snooze 10 min and Skip, and then no more alerts for that task, so that I don't silently miss tasks and I'm never nagged [D7, D13, D55]. See `mockups/q46-alerts.png`.
 28. As the user, I want tapping Start or Skip to cancel that task's pending nudge, so that I'm not nagged after I've already acted.
@@ -355,7 +355,7 @@ D29 named the examples: first full week, 7/30/100-day Highlight streaks, zero-sk
   8. "On time" means started no more than 5 min late.
   9. The UI is in English; only the name and icon are Arabic.
   10. There's no "back up now" reminder, because D43 keeps Settings minimal.
-  11. Changed: the library is seeded with the **five mandatory prayers only** (Fajr, Dhuhr, Asr, Maghrib, Isha, linked to their times). No Qiyam prayer, Witr, Quran or Dhikr [D63]. Seeded prayers can be edited or deleted.
+  11. Changed: the library is seeded with the **five mandatory prayers only** (Fajr, Dhuhr, Asr, Maghrib, Isha, linked to their times). No Qiyam prayer, Witr, Quran or Dhikr [D63]. Since D71 they are one Prayers block: not deletable, on every day.
 - **Risk 1:** handling notification action buttons while the app is completely closed. Expo's JS listeners don't receive taps when the app is killed, so the native delegate in module 5 is required. The first ticket is a spike that proves Start, Snooze and Skip are recorded through the queue with the app killed. The fallback is for every button to open the app.
 - **Risk 2:** audio conversion requires the custom native module, which needs a macOS build. Converting in CI isn't possible because imports happen on the phone.
 - **Risk 3:** free Apple ID limits are 7-day expiry and 3 sideloaded apps. Data stays on the phone through refreshes but is lost if the app is deleted. Backup [D16] is the safety net.

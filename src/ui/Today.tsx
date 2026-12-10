@@ -253,26 +253,35 @@ function PlanTab({ day }: { day: Day }) {
         </View>
       )}
 
-      {timed.map((i) => (
-        <View key={i.id} style={[s.row, { flexWrap: 'nowrap', alignItems: 'flex-start' }]}>
-          <Text style={{ color: C.muted, width: 44, paddingTop: 12 }}>{hhmm(i.plannedStart!)}</Text>
-          <Pressable accessibilityRole="button" onPress={() => setEditing({ item: i })} style={[s.card, { flex: 1 }]}>
-            <Text style={s.text}>{i.title}</Text>
-            <Text style={s.note}>
-              {hhmm(i.plannedStart!)}–{hhmm(i.plannedEnd!)}
-              {i.outcome !== 'pending' ? ` · ${i.outcome}` : i.actualStart ? ` · started ${hhmm(i.actualStart)}` : ''}
-              {i.moveCount ? ` · moved ${i.moveCount}×` : ''}
-            </Text>
-            {flagged.has(i.id) && <Text style={{ color: C.orange, fontSize: 13 }}>⚠ overlaps another task</Text>}
-            {date === today && i.outcome === 'pending' && (
-              <Btn
-                title={i.actualStart ? 'Done' : 'Start'}
-                onPress={() => day.save(applyEvent(plan, { kind: i.actualStart ? 'done' : 'start', itemId: i.id, at: new Date() }))}
-              />
-            )}
-          </Pressable>
-        </View>
-      ))}
+      {/* F7: the Prayers block expands into one item per prayer, with a purple edge [D72]. */}
+      {timed.map((i) => {
+        const prayer = !!ctx.lib.activities.find((a) => a.id === i.activityId)?.prayer;
+        return (
+          <View key={i.id} style={[s.row, { flexWrap: 'nowrap', alignItems: 'flex-start' }]}>
+            <Text style={{ color: C.muted, width: 44, paddingTop: 12 }}>{hhmm(i.plannedStart!)}</Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setEditing({ item: i })}
+              style={[s.card, { flex: 1 }, prayer && { borderLeftWidth: 3, borderLeftColor: C.purple }]}
+            >
+              <Text style={s.text}>{i.title}</Text>
+              <Text style={s.note}>
+                {prayer ? 'prayer · ' : ''}
+                {hhmm(i.plannedStart!)}–{hhmm(i.plannedEnd!)}
+                {i.outcome !== 'pending' ? ` · ${i.outcome}` : i.actualStart ? ` · started ${hhmm(i.actualStart)}` : ''}
+                {i.moveCount ? ` · moved ${i.moveCount}×` : ''}
+              </Text>
+              {flagged.has(i.id) && <Text style={{ color: C.orange, fontSize: 13 }}>⚠ overlaps another task</Text>}
+              {date === today && i.outcome === 'pending' && (
+                <Btn
+                  title={i.actualStart ? 'Done' : 'Start'}
+                  onPress={() => day.save(applyEvent(plan, { kind: i.actualStart ? 'done' : 'start', itemId: i.id, at: new Date() }))}
+                />
+              )}
+            </Pressable>
+          </View>
+        );
+      })}
       {timed.length === 0 && unscheduled.length === 0 && <Text style={s.note}>Nothing planned. Add a task or set up Templates.</Text>}
 
       <Btn title="+ Add task" onPress={() => setEditing({})} />

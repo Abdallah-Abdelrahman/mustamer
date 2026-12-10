@@ -10,7 +10,7 @@ const check: EntryCheck = {
   timeZone: tz,
   prayers: { fajr: t('05:00'), sunrise: t('06:30'), dhuhr: t('11:50'), asr: t('14:40'), maghrib: t('17:00'), isha: t('18:20') },
 };
-const lib = seedLibrary('S1');
+const lib = seedLibrary();
 const entry = (timing: Timing) =>
   addEntry(lib, { weekday: 'sat', activityId: 'prayer-fajr', timing }, check);
 
