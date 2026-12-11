@@ -48,7 +48,7 @@ test('each task gets three alerts: heads-up -5, start with buttons, nudge +10', 
     [`${t.id}:start:0`, at(today, '09:00').toISOString(), 'task'],
     [`${t.id}:nudge:0`, at(today, '09:10').toISOString(), 'task'],
   ]);
-  // Started, skipped or done tasks get none.
+  // Started (no length here, so no end nudge), skipped or done tasks get none.
   for (const done of [{ actualStart: at(today, '08:59') }, { outcome: 'skipped' as const }])
     expect(planNotifications(input([plan(today, [item(today, '09:00', done)])])).some((w) => w.id.startsWith(t.id))).toBe(false);
 });
@@ -95,6 +95,26 @@ describe('64-pending budget', () => {
   test('one "open Mustamer" warning, last', () => {
     expect(wanted.filter((w) => w.kind === 'warning')).toHaveLength(1);
     expect(wanted.at(-1)!.kind).toBe('warning');
+  });
+});
+
+describe('end nudge [D50]', () => {
+  const gym = (fields: Partial<PlanItem>) =>
+    planNotifications(input([plan(today, [item(today, '16:00', { plannedEnd: at(today, '16:30'), ...fields })])], at(today, '16:11')))
+      .filter((w) => w.id.startsWith(`${today}:16:00`));
+
+  test('a started task gets one nudge at start + length with Done / Still going, never the adhan', () => {
+    expect(gym({ actualStart: at(today, '16:10') }).map((w) => [w.id, w.at.toISOString(), w.category, w.soundId, w.title, w.body])).toEqual([
+      [`${today}:16:00:end:0`, at(today, '16:40').toISOString(), 'task-end', 'S1', 'Task 16:00 · 30 min are up', 'Started 16:10. Tap Done when you finish.'],
+    ]);
+    expect(gym({ actualStart: at(today, '16:10'), activityId: 'prayer-asr' })).toEqual([]);
+  });
+
+  test('Still going asks once more 15 min later, then nothing more', () => {
+    expect(gym({ actualStart: at(today, '16:10'), stillAt: at(today, '16:41') }).map((w) => [w.id, w.at.toISOString(), w.category])).toEqual([
+      [`${today}:16:00:end:1`, at(today, '16:56').toISOString(), 'task-end-final'],
+    ]);
+    expect(gym({ actualStart: at(today, '16:10'), outcome: 'done' })).toEqual([]);
   });
 });
 

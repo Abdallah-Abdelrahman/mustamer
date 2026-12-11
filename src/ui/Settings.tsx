@@ -1,4 +1,4 @@
-import { X } from 'lucide-react-native';
+import { Moon, X } from 'lucide-react-native';
 import { useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import app from '../../app.json';
@@ -11,8 +11,8 @@ import { nearestCity } from '../core/cities';
 import type { Settings as SettingsT } from '../core/repository';
 import { BUILTIN_SOUNDS } from '../core/sounds';
 import { repo, rows } from './db';
-import { DAY_OPTIONS, groupOnScreen, LocationField, METHODS, MethodChoice, PickRow, PickSheet, SoundRow } from './fields';
-import { confirm, ErrorText, Group, Kicker, Row, Sheet, TimeRow } from './kit';
+import { DAY_OPTIONS, groupOnScreen, LocationField, MethodSheet, methodName, PickRow, PickSheet, SoundRow } from './fields';
+import { confirm, EmptyState, ErrorText, Group, Kicker, Row, Sheet, TimeRow } from './kit';
 import { C, s } from './theme';
 
 const fmt = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '');
@@ -69,7 +69,7 @@ export default function Settings({ onClose, onRestored }: { onClose: () => void;
       <Kicker>Prayer times</Kicker>
       <Group style={groupOnScreen}>
         <Row label="Location" value={where} onPress={() => setOpen('location')} />
-        <Row label="Method" value={METHODS.find(([m]) => m === st.prayerMethod)?.[1]} onPress={() => setOpen('method')} />
+        <Row label="Method" value={methodName(st.prayerMethod)} onPress={() => setOpen('method')} />
       </Group>
 
       <Kicker>Default sounds</Kicker>
@@ -81,6 +81,10 @@ export default function Settings({ onClose, onRestored }: { onClose: () => void;
 
       <Kicker>Rest days</Kicker>
       <Group style={groupOnScreen}>
+        {!upcoming.length && (
+          // F64 ST-5
+          <EmptyState kind="inline" icon={Moon} body="No rest days planned. Mark travel or sick days so they don't break a streak." />
+        )}
         {upcoming.map((d) => (
           <Row
             key={d}
@@ -118,9 +122,16 @@ export default function Settings({ onClose, onRestored }: { onClose: () => void;
         </Sheet>
       )}
       {open === 'method' && (
-        <Sheet title="Method" onCancel={() => setOpen(undefined)} action={{ label: 'Done', onPress: () => setOpen(undefined) }}>
-          <MethodChoice value={st.prayerMethod} location={st.coordinates} onChange={(m) => set({ prayerMethod: m })} />
-        </Sheet>
+        // F4: the same sheet as first run's Change [D18]
+        <MethodSheet
+          value={st.prayerMethod}
+          location={st.coordinates}
+          onCancel={() => setOpen(undefined)}
+          onDone={(m) => {
+            set({ prayerMethod: m });
+            setOpen(undefined);
+          }}
+        />
       )}
       {open === 'rest' && (
         <PickSheet

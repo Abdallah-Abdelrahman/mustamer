@@ -86,7 +86,9 @@ export default function App() {
       <StatusBar style="light" />
       <View style={{ flex: 1, backgroundColor: C.bg }}>
         {tab === 'Today' && <Today key={generation} onSettings={() => setSettingsOpen(true)} onReflect={() => setReflectOpen(true)} onTemplates={() => setTab('Templates')} version={version} />}
-        {tab === 'Week' && <Week key={`${generation}:${version}`} onSettings={() => setSettingsOpen(true)} />}
+        {/* F9: a refresh re-renders the tabs (version prop) instead of remounting them, so the Today segment,
+            day and any open sheet survive switching apps. Only a restore (generation) remounts. */}
+        {tab === 'Week' && <Week key={generation} onSettings={() => setSettingsOpen(true)} version={version} />}
         {tab === 'Templates' && <Templates key={generation} onSettings={() => setSettingsOpen(true)} />}
       </View>
       <ToastHost />

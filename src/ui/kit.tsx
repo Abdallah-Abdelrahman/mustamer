@@ -3,7 +3,40 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 import { AlarmClock, Check, ChevronRight, SlidersVertical, type LucideIcon } from 'lucide-react-native';
 import { Children, Fragment, useEffect, useState, type ReactNode } from 'react';
 import { Alert, KeyboardAvoidingView, Modal, Pressable, ScrollView, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { formatMin } from '../core/calendar';
 import { C, R, s } from './theme';
+
+// Tab bar height + 16: the last row of a scrolling tab clears the tab bar [F9].
+export const TAB_INSET = 84 + 16;
+
+// D70 empty states (F15, F56, F58-F64): icon in two rings (dashed outer, filled inner), a title, one sentence,
+// then an optional primary and text action. 'card' is F61's boxed variant, 'inline' F64's row inside a group.
+export function EmptyState({ icon: Icon, color = C.gold, title, body, action, text, kind = 'rings' }: { icon: LucideIcon; color?: string; title?: string; body: string; action?: { label: string; onPress: () => void }; text?: { label: string; onPress: () => void }; kind?: 'rings' | 'card' | 'inline' }) {
+  if (kind === 'inline')
+    return (
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 14, paddingVertical: 16 }}>
+        <Icon size={26} color={C.muted} />
+        <Text style={[s.body, { color: C.muted, flex: 1, lineHeight: 19 }]}>{body}</Text>
+      </View>
+    );
+  return (
+    <View style={[{ alignItems: 'center', gap: 8, paddingVertical: 16 }, kind === 'card' && [s.card, { paddingVertical: 20 }]]}>
+      {kind === 'card' ? (
+        <Icon size={30} color={color} />
+      ) : (
+        <View style={{ width: 132, height: 132, borderRadius: 66, borderWidth: 1.5, borderStyle: 'dashed', borderColor: C.line, alignItems: 'center', justifyContent: 'center', marginBottom: 12 }}>
+          <View style={{ width: 96, height: 96, borderRadius: 48, backgroundColor: C.s1, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon size={36} color={color} />
+          </View>
+        </View>
+      )}
+      {title && <Text style={[s.section, { textAlign: 'center' }]}>{title}</Text>}
+      <Text style={[s.body, { color: C.muted, textAlign: 'center', lineHeight: 20, paddingHorizontal: 16 }]}>{body}</Text>
+      {action && <Btn title={action.label} kind="primary" onPress={action.onPress} style={{ alignSelf: 'stretch', marginHorizontal: 40, marginTop: 12 }} />}
+      {text && <Btn title={text.label} kind="text" onPress={text.onPress} />}
+    </View>
+  );
+}
 
 type BtnKind = 'primary' | 'secondary' | 'purple' | 'destructive' | 'text';
 const BTN: Record<BtnKind, { bg?: string; fg: string }> = {
@@ -262,14 +295,13 @@ export function TimeRow({ label, value, onChange, suggest, sheetTitle, icon }: {
 
 // D79 (F16, F17, F21, F40): one start wheel; the end comes from length chips (the activity's own length
 // preselected, plus 15/30/45/60/90). Custom opens the end wheel. Summary "16:00 to 16:45 · 45 min".
-export function SlotPicker({ start, length, own, suggest, error, onChange, accent }: { start: string; length: number; own?: number; suggest?: string; error?: string; onChange: (start: string, length: number) => void; accent?: string }) {
+// F67: `startRow` replaces the start wheel (Around a prayer) and `day` prefixes the summary ("today 17:26 to 17:56").
+export function SlotPicker({ start, length, own, suggest, error, onChange, accent, startRow, day }: { start: string; length: number; own?: number; suggest?: string; error?: string; onChange: (start: string, length: number) => void; accent?: string; startRow?: ReactNode; day?: string }) {
   const [custom, setCustom] = useState(false);
   const lengths = [...new Set([own, 15, 30, 45, 60, 90].filter((n): n is number => !!n))].sort((a, b) => a - b);
   return (
     <>
-      <Group>
-        <TimeRow label="Start" value={start} suggest={suggest} onChange={(v) => onChange(v, length)} />
-      </Group>
+      <Group>{startRow ?? <TimeRow label="Start" value={start} suggest={suggest} onChange={(v) => onChange(v, length)} />}</Group>
       <ErrorText>{error}</ErrorText>
       <Kicker>Length</Kicker>
       <View style={s.row}>
@@ -283,10 +315,11 @@ export function SlotPicker({ start, length, own, suggest, error, onChange, accen
           <View style={s.row}>
             <AlarmClock size={14} color={C.muted} />
             <Text style={[s.body, { color: C.muted }]}>
+              {day ? `${day} ` : ''}
               {start} to {addMin(start, length)}
             </Text>
           </View>
-          <Text style={[s.body, { color: C.muted }]}>{length} min</Text>
+          <Text style={[s.body, { color: C.muted }]}>{formatMin(length)}</Text>
         </View>
       )}
       {custom && (

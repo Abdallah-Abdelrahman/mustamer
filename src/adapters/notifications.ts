@@ -12,13 +12,16 @@ export async function syncNotifications(wanted: WantedNotification[], sounds: So
 
   const have = new Map(pending.map((r) => [r.identifier, r.content.data?.sig]));
   for (const w of wanted) {
-    const sound = sounds.find((s) => s.id === w.soundId)?.file ?? 'default';
-    const sig = JSON.stringify([w.at.getTime(), w.title, w.body, sound, w.category ?? '']);
+    const file = (id: string) => sounds.find((s) => s.id === id)?.file ?? 'default';
+    const sound = file(w.soundId);
+    // On a Start tap the native delegate schedules the end nudge from these [D50, F65].
+    const end = w.end && { endMin: w.end.minutes, endTitle: w.end.title, endSound: file(w.end.soundId) };
+    const sig = JSON.stringify([w.at.getTime(), w.title, w.body, sound, w.category ?? '', end ?? '']);
     if (have.get(w.id) === sig) continue;
     try {
       await Notifications.scheduleNotificationAsync({
         identifier: w.id,
-        content: { title: w.title, body: w.body, sound, categoryIdentifier: w.category, data: { sig } },
+        content: { title: w.title, body: w.body, sound, categoryIdentifier: w.category, data: { sig, ...end } },
         trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: w.at },
       });
     } catch (e) {

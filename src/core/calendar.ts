@@ -51,3 +51,10 @@ export function reflectDate(now: Date, timeZone: string, fajrOf: FajrOf): PlanDa
 // A plan day is final once its Reflect is done or the next Fajr has passed.
 export const isFinal = (date: PlanDate, reflectDone: boolean, now: Date, fajrOf: FajrOf): boolean =>
   reflectDone || now >= fajrOf(addDays(date, 1));
+
+// Every duration in UI text: "45 min", "1 h 30 min", "2 h" [D78, F9].
+export const formatMin = (min: number): string => {
+  const h = Math.floor(min / 60);
+  const m = min % 60;
+  return h === 0 ? `${m} min` : m === 0 ? `${h} h` : `${h} h ${m} min`;
+};

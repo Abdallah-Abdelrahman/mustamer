@@ -1,12 +1,13 @@
 import { setAudioModeAsync } from 'expo-audio';
-import { Check, Moon, X } from 'lucide-react-native';
+import { Check, CircleCheck, Moon, X } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { Animated, Pressable, ScrollView, Text, TextInput, useWindowDimensions, Vibration, View } from 'react-native';
 import { refresh } from '../adapters/refresh';
 import { previewSound } from '../adapters/sounds';
 import { systemClock } from '../adapters/systemClock';
 import { awardBadges, BADGES, loadHistory } from '../core/badges';
-import { addDays, localDate, reflectDate } from '../core/calendar';
+import { running } from '../core/actions';
+import { addDays, formatMin, localDate, reflectDate } from '../core/calendar';
 import { liveActivities } from '../core/library';
 import { highlightOf } from '../core/plan';
 import { prayerTimes } from '../core/prayer';
@@ -23,6 +24,7 @@ import {
   rateHighlight,
   removeQiyam,
   reviewWeekStart,
+  setEnd,
   setFocus,
   setReason,
   SKIP_REASONS,
@@ -37,7 +39,7 @@ import { CELEBRATION_SOUND } from '../core/sounds';
 import { weeklyStats } from '../core/stats';
 import { repo } from './db';
 import { hhmm } from './fields';
-import { addMin, Btn, Chip, ErrorText, Group, Kicker, Row, SlotPicker, Tag } from './kit';
+import { addMin, Btn, Chip, EmptyState, ErrorText, Group, Kicker, Row, SlotPicker, Tag, TimeSheet } from './kit';
 import { C, R, s } from './theme';
 import { dayTitle, HighlightCard, slotOf, WeekStrip } from './Today';
 import { Jar, openDatesNow } from './Week';
@@ -69,6 +71,7 @@ export function pastCelebrations(): BadgeAward[] {
 
 const STEPS = ['skipped', 'move', 'highlight', 'focus', 'qiyam', 'tomorrow', 'review'];
 const TITLES: Record<string, string> = {
+  running: 'Still running',
   skipped: 'What slipped?',
   move: 'Move to tomorrow?',
   highlight: 'Did you do it?',
@@ -110,7 +113,7 @@ export default function Reflect({ onClose }: { onClose: () => void }) {
     setDraft(r);
   };
   const finish = () => go(finishReflect(draft, ctx, repo, { newBadges: toCelebrate, refresh: () => void refresh(repo) }));
-  const at = STEPS.indexOf(draft.step);
+  const at = Math.max(0, STEPS.indexOf(draft.step)); // 'running' lights the first bar
 
   return (
     <View style={{ flex: 1, backgroundColor: C.bg }}>
@@ -136,7 +139,11 @@ export default function Reflect({ onClose }: { onClose: () => void }) {
       </ScrollView>
       <View style={{ paddingHorizontal: 16, paddingBottom: 40, gap: 8 }}>
         <ErrorText>{error}</ErrorText>
-        {isLast(draft, ctx) ? <Btn title="Finish" kind="purple" onPress={finish} /> : <Btn title="Next" kind="purple" onPress={() => go(next(draft, ctx, repo))} />}
+        {isLast(draft, ctx) ? (
+          <Btn title="Finish" kind="purple" onPress={finish} />
+        ) : (
+          <Btn title={draft.step === 'running' ? 'Looks right' : 'Next'} kind="purple" onPress={() => go(next(draft, ctx, repo))} />
+        )}
       </View>
     </View>
   );
@@ -146,6 +153,8 @@ type StepProps = { draft: ReflectDraft; ctx: ReflectContext; set: (r: ReflectDra
 
 function Step(p: StepProps) {
   switch (p.draft.step) {
+    case 'running':
+      return <RunningStep {...p} />;
     case 'skipped':
       return <SkippedStep {...p} />;
     case 'move':
@@ -165,10 +174,41 @@ function Step(p: StepProps) {
   }
 }
 
-// F25 RF-1: a one-tap reason for each, "other" with a note [D20, D51].
+// F66 RF-11: started tasks that never got a Done; ends prefilled with start + planned length, tap one to change it [D50].
+function RunningStep({ draft, set }: StepProps) {
+  const [editing, setEditing] = useState<string>();
+  const item = running(draft.plan).find((i) => i.id === editing);
+  return (
+    <>
+      <Text style={[s.body, { color: C.muted }]}>These never got a Done. When did they end?</Text>
+      <Group>
+        {running(draft.plan).map((i) => (
+          <Row key={i.id} label={`${i.title} · started ${hhmm(i.actualStart!)}`} value={`ended ${hhmm(draft.ends[i.id])}`} valueColor={C.gold} onPress={() => setEditing(i.id)} />
+        ))}
+      </Group>
+      <Text style={s.caption}>Prefilled with start plus planned length.</Text>
+      {item && (
+        <TimeSheet
+          title={`${item.title} ended`}
+          value={hhmm(draft.ends[item.id])}
+          onCancel={() => setEditing(undefined)}
+          onDone={(v) => {
+            set(setEnd(draft, item.id, slotOf(draft.date, hhmm(item.actualStart!), v).end)); // past midnight rolls to the next day
+            setEditing(undefined);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+// F25 RF-1, F60 RF-1b: a one-tap reason for each, "other" with a note [D20, D51]. Always shown, empty when nothing slipped.
 function SkippedStep({ draft, set }: StepProps) {
   return (
     <>
+      {!toExplain(draft).length && (
+        <EmptyState icon={CircleCheck} color={C.purple} title="Nothing slipped today" body="Every task was started or done. Next, rate your Highlight." />
+      )}
       {toExplain(draft).map((i) => (
         <View key={i.id} style={[s.card, { gap: 10 }]}>
           <View style={[s.row, { justifyContent: 'space-between' }]}>
@@ -305,7 +345,7 @@ function QiyamStep({ draft, set }: StepProps) {
             <Row
               key={q.id}
               label={q.title}
-              value={q.minutes ? `${q.minutes} min` : undefined}
+              value={q.minutes ? formatMin(q.minutes) : undefined}
               right={
                 <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${q.title}`} onPress={() => set(removeQiyam(draft, q.id))}>
                   <X size={16} color={C.muted} />
@@ -431,7 +471,6 @@ function ReviewStep({ draft }: StepProps) {
   const plans = repo.plans(ws, fri).map((p) => (p.date === draft.date ? draft.plan : p));
   const qiyam = [...repo.qiyam(ws, fri).filter((q) => q.planDate !== draft.date), ...draft.qiyam];
   const st = weeklyStats({ weekStart: ws, until: fri, openDates: [], plans, qiyam, rest: new Set(repo.restDays()) });
-  const hours = (m: number) => (m < 60 ? `${m}m` : `${Math.round(m / 60)}h`);
   const reasons = Object.entries(st.skipsByReason).sort((a, b) => b[1] - a[1]);
   const top = Math.max(1, ...reasons.map(([, n]) => n));
   const line = (label: string, value: string) => (
@@ -444,7 +483,7 @@ function ReviewStep({ draft }: StepProps) {
     <>
       <View style={s.card}>
         {line('Highlights done', `${st.highlightHits} / ${st.highlightDays}`)}
-        {line('Planned vs actual', `${hours(st.plannedMin)} / ${hours(st.actualMin)}`)}
+        {line('Planned vs actual', `${formatMin(st.plannedMin)} / ${formatMin(st.actualMin)}`)}
         {line('Qiyam', `${st.qiyamNights} of 7 nights`)}
       </View>
       {reasons.length > 0 && (

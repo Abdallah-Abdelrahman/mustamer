@@ -1,8 +1,12 @@
-import { atLocal, canStartAt, dayCutoff, isFinal, reflectDate, weekStart, weekday } from './calendar';
+import { atLocal, canStartAt, dayCutoff, formatMin, isFinal, reflectDate, weekStart, weekday } from './calendar';
 
 const tz = 'Africa/Cairo';
 const fajrOf = (date: string) => atLocal(date, '05:00', tz);
 const at = (date: string, hhmm: string) => atLocal(date, hhmm, tz);
+
+test('durations read as h and min [D78]', () => {
+  expect([0, 45, 60, 90, 578].map(formatMin)).toEqual(['0 min', '45 min', '1 h', '1 h 30 min', '9 h 38 min']);
+});
 
 test('weeks run Saturday to Friday', () => {
   expect(weekday('2026-12-12')).toBe('sat');

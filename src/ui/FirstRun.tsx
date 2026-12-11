@@ -2,15 +2,16 @@ import * as Notifications from 'expo-notifications';
 import { Bell, Moon, Music } from 'lucide-react-native';
 import { useState } from 'react';
 import { Image, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
-import { localDate } from '../core/calendar';
+import { formatMin, localDate } from '../core/calendar';
 import { addActivity, liveActivities, seedLibrary, type Library } from '../core/library';
-import { prayerTimes } from '../core/prayer';
+import { nearestCity } from '../core/cities';
+import { methodFor, prayerTimes } from '../core/prayer';
 import type { Settings } from '../core/repository';
 import { BUILTIN_SOUNDS, DEFAULT_SOUNDS } from '../core/sounds';
 import { previewSound } from '../adapters/sounds';
 import { systemClock } from '../adapters/systemClock';
 import { repo } from './db';
-import { DAY_OPTIONS, groupOnScreen, hhmm, LocationField, MethodChoice, PickSheet, PickRow, type Place } from './fields';
+import { countryOf, DAY_OPTIONS, groupOnScreen, hhmm, LocationField, MethodSheet, methodName, PickSheet, PickRow, type Place } from './fields';
 import { Btn, ErrorText, Group, Kicker, Row, TimeRow } from './kit';
 import { C, s } from './theme';
 import { PrayersCard } from './Templates';
@@ -26,7 +27,8 @@ const DEFAULTS: Draft = {
   defaultSounds: DEFAULT_SOUNDS,
 };
 
-const STEPS = 5;
+// F1, F2, F5, F6: the method is not a step, it follows the country [D18].
+const STEPS = 4;
 const soundName = (id: string) => BUILTIN_SOUNDS.find((x) => x.id === id)?.name ?? 'Custom sound';
 
 // Setup on first open [S1-S8], frames F1-F6. Only the location is required: every day starts at Fajr.
@@ -38,12 +40,17 @@ export default function FirstRun({ onDone }: { onDone: () => void }) {
   const [minutes, setMinutes] = useState('');
   const [sound, setSound] = useState(DEFAULT_SOUNDS.task);
   const [picking, setPicking] = useState(false);
+  const [method, setMethod] = useState<'auto' | 'open' | 'mine'>('auto');
   const [error, setError] = useState('');
   const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }));
+  const countryOfPlace = (p: Place) => (p.manualCity ? p.manualCity.split(', ')[1] : p.coordinates && countryOf(nearestCity(p.coordinates)));
+  const country = countryOfPlace(draft);
+  // A new place brings its country's method, unless I picked one in F4.
+  const place = (p: Place) => set(method === 'mine' ? p : { ...p, prayerMethod: methodFor(countryOfPlace(p)) });
 
   const finish = () => {
     repo.saveLibrary(lib);
-    repo.saveSettings({ ...draft, coordinates: draft.coordinates! });
+    repo.saveSettings({ ...draft, coordinates: draft.coordinates!, installedAt: new Date() }); // day one starts now [D56]
     onDone();
   };
   const next = () => (step === STEPS - 1 ? finish() : setStep(step + 1));
@@ -61,13 +68,12 @@ export default function FirstRun({ onDone }: { onDone: () => void }) {
         {step > 0 && (
           <View style={{ gap: 6 }}>
             <Kicker>{`Step ${step + 1} of ${STEPS}`}</Kicker>
-            <Text style={[s.title, { fontSize: 30 }]}>{['', 'Prayer times', 'Mosque method', 'Your activities', 'Evenings'][step]}</Text>
+            <Text style={[s.title, { fontSize: 30 }]}>{['', 'Prayer times', 'Your activities', 'Evenings'][step]}</Text>
             <Text style={[s.body, { color: C.muted }]}>
               {
                 [
                   '',
                   'Calculated on your phone from where you are. No internet needed.',
-                  "Pick what your mosque uses. Compare with today's times.",
                   'Things you do often. You place them on weekdays in Templates.',
                   'One short Reflect closes each day. The weekly review closes each Sat to Fri week.',
                 ][step]
@@ -95,7 +101,30 @@ export default function FirstRun({ onDone }: { onDone: () => void }) {
         {/* F2 FR-2, F3 FR-2b */}
         {step === 1 && (
           <>
-            <LocationField value={draft} onChange={set} />
+            <LocationField value={draft} onChange={place} />
+            {draft.coordinates && (
+              <View style={[s.card, { flexDirection: 'row', alignItems: 'center' }]}>
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Kicker>Method</Kicker>
+                  <Text style={s.body}>
+                    {methodName(draft.prayerMethod)}
+                    {country && methodFor(country) === draft.prayerMethod ? `, used in ${country}` : ''}
+                  </Text>
+                </View>
+                <Btn small kind="text" title="Change" onPress={() => setMethod('open')} />
+              </View>
+            )}
+            {method === 'open' && (
+              <MethodSheet
+                value={draft.prayerMethod}
+                location={draft.coordinates}
+                onCancel={() => setMethod('auto')}
+                onDone={(m) => {
+                  set({ prayerMethod: m });
+                  setMethod('mine');
+                }}
+              />
+            )}
             {times && (
               <>
                 <Kicker>Today</Kicker>
@@ -109,17 +138,14 @@ export default function FirstRun({ onDone }: { onDone: () => void }) {
           </>
         )}
 
-        {/* F4 FR-3 */}
-        {step === 2 && <MethodChoice value={draft.prayerMethod} location={draft.coordinates} onChange={(m) => set({ prayerMethod: m })} style={groupOnScreen} />}
-
         {/* F5 FR-4 */}
-        {step === 3 && (
+        {step === 2 && (
           <>
             <PrayersCard lib={lib} />
             {liveActivities(lib).length > 0 && (
               <Group style={groupOnScreen}>
                 {liveActivities(lib).map((a) => (
-                  <Row key={a.id} label={a.name} value={`${a.defaultDurationMin} min · ${soundName(a.soundId)}`} />
+                  <Row key={a.id} label={a.name} value={`${formatMin(a.defaultDurationMin)} · ${soundName(a.soundId)}`} />
                 ))}
               </Group>
             )}
@@ -162,7 +188,7 @@ export default function FirstRun({ onDone }: { onDone: () => void }) {
         )}
 
         {/* F6 FR-5 */}
-        {step === 4 && (
+        {step === 3 && (
           <>
             <Kicker>Daily</Kicker>
             <Group style={groupOnScreen}>
@@ -192,7 +218,7 @@ export default function FirstRun({ onDone }: { onDone: () => void }) {
         ) : (
           <>
             <Btn title={step === STEPS - 1 ? 'Finish' : 'Next'} kind="primary" onPress={next} />
-            {(step === 2 || step === 3) && <Btn title="Skip" kind="text" onPress={next} />}
+            {step === 2 && <Btn title="Skip" kind="text" onPress={next} />}
           </>
         )}
       </View>

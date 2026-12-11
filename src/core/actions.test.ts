@@ -1,4 +1,4 @@
-import { applyEvent, missPending, settle } from './actions';
+import { applyEvent, markBefore, missPending, settle } from './actions';
 import { atLocal } from './calendar';
 import type { DayPlan, PlanItem } from './plan';
 
@@ -31,13 +31,24 @@ describe('missed at midnight', () => {
   const started = applyEvent(plan, { kind: 'start', itemId: 'gym', at: at(date, '22:05') });
 
   test('untapped tasks stay pending until midnight, then become missed', () => {
-    expect(outcomes(settle(started, at(date, '23:59'), tz))).toEqual({ read: 'pending', gym: 'done', late: 'pending' });
-    expect(outcomes(settle(started, at('2026-12-13', '00:00'), tz))).toEqual({ read: 'missed', gym: 'done', late: 'missed' });
+    expect(outcomes(settle(started, at(date, '23:59'), tz))).toEqual({ read: 'pending', gym: 'pending', late: 'pending' });
+    expect(outcomes(settle(started, at('2026-12-13', '00:00'), tz))).toEqual({ read: 'missed', gym: 'pending', late: 'missed' });
   });
 
-  test('a started task is done at its planned end, not missed', () => {
-    const gym = settle(started, at('2026-12-13', '00:00'), tz).items.find((i) => i.id === 'gym')!;
-    expect(gym.actualEnd).toEqual(at(date, '23:30'));
+  test('no guessed end: a task started after its planned end stays in progress until Done [D50]', () => {
+    const lateStart = applyEvent(plan, { kind: 'start', itemId: 'read', at: at(date, '10:00') });
+    const read = settle(lateStart, at('2026-12-13', '00:30'), tz).items.find((i) => i.id === 'read')!;
+    expect([read.outcome, read.actualEnd]).toEqual(['pending', undefined]);
+    const done = applyEvent(lateStart, { kind: 'done', itemId: 'read', at: at(date, '10:40') }).items.find((i) => i.id === 'read')!;
+    expect([done.outcome, done.actualEnd]).toEqual(['done', at(date, '10:40')]);
+  });
+
+  test('day one: tasks before I started are never missed, and one tap records them [D56]', () => {
+    const dayOne = markBefore(plan, at(date, '13:20'));
+    expect(dayOne.items.map((i) => i.before)).toEqual([true, undefined, undefined]);
+    expect(outcomes(settle(dayOne, at('2026-12-13', '00:00'), tz))).toEqual({ read: 'pending', gym: 'missed', late: 'missed' });
+    expect(outcomes(missPending(dayOne)).read).toBe('pending');
+    expect(outcomes(applyEvent(dayOne, { kind: 'done', itemId: 'read', at: at(date, '13:25') })).read).toBe('done');
   });
 
   test('Reflect finished before midnight misses the tasks still untapped', () => {
