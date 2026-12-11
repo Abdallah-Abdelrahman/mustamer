@@ -1,4 +1,4 @@
-import { AlarmClock, Flame, LayoutGrid, Medal, Moon, Repeat, Sparkles, Sunrise, Trophy, Zap, type LucideIcon } from 'lucide-react-native';
+import { AlarmClock, Check, ChevronLeft, ChevronRight, Flame, LayoutGrid, Medal, Moon, Repeat, Sparkles, Star, Sunrise, Trophy, X, Zap, type LucideIcon } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { AccessibilityInfo, Animated, Easing, Pressable, ScrollView, Text, View } from 'react-native';
 import Svg, { Circle, Defs, Path, RadialGradient, Stop } from 'react-native-svg';
@@ -6,15 +6,16 @@ import { refresh } from '../adapters/refresh';
 import { systemClock } from '../adapters/systemClock';
 import { badges, BADGES, loadHistory, type BadgeStatus } from '../core/badges';
 import { addDays, formatMin, isFinal, localDate, weekday, weekStart, type PlanDate } from '../core/calendar';
-import type { DayPlan } from '../core/plan';
+import { highlightOf, type DayPlan } from '../core/plan';
 import { prayerTimes } from '../core/prayer';
 import { dueReview, firstDay, reviewCounts, reviewWeekStart } from '../core/reflect';
 import type { QiyamEntry } from '../core/repository';
 import { weeklyStats } from '../core/stats';
+import { ActionTab } from './DayTabs';
 import { repo } from './db';
-import { Btn, EmptyState, Header, Sheet, TAB_INSET } from './kit';
+import { Btn, EmptyState, Header, Kicker, Sheet, TAB_INSET } from './kit';
 import { C, R, s } from './theme';
-import { dayTitle } from './Today';
+import { dayTitle, planOf } from './Today';
 
 // Today, and yesterday until Fajr while its Reflect is open: never counted as a miss yet.
 export function openDatesNow(now = new Date()): PlanDate[] {
@@ -83,25 +84,154 @@ const ICON: Record<string, LucideIcon> = {
 
 const label = (b: BadgeStatus) => `${Math.round(b.progress * b.target)}/${b.target}`;
 
-// F34 WK-1, F35 WK-2: this week's numbers so far, a waiting review on top, and the jar grid [S51-S56].
+// Every badge with its progress; also the drawer's earned count (F70).
+export function badgeStatuses(): BadgeStatus[] {
+  const now = new Date();
+  const h = loadHistory(repo, repo.library()!, localDate(now, systemClock.timeZone), openDatesNow(now));
+  return h ? badges(h, repo.badges()) : BADGES.map((b) => ({ ...b, progress: 0, earned: false }));
+}
+
+// One history row per night, newest first: every Reflect, plus rest days [D22].
+function nights(from: PlanDate, to: PlanDate) {
+  const reflections = repo.reflections(from, to);
+  const rest = repo.restDays().filter((d) => d >= from && d <= to);
+  const plans = repo.plans(from, to);
+  return [...new Set([...reflections.map((r) => r.planDate), ...rest])]
+    .sort()
+    .reverse()
+    .map((date) => {
+      const plan = plans.find((p) => p.date === date);
+      return { date, reflection: reflections.find((r) => r.planDate === date), rest: rest.includes(date), highlight: plan && highlightOf(plan) };
+    });
+}
+type Night = ReturnType<typeof nights>[number];
+
+const Dots = ({ n }: { n: number }) => (
+  <View accessibilityLabel={`Focus ${n} of 5`} style={{ flexDirection: 'row', gap: 4 }}>
+    {[1, 2, 3, 4, 5].map((i) => (
+      <View key={i} style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: i <= n ? C.purple : C.s2 }} />
+    ))}
+  </View>
+);
+
+// Done, partly, not done or rest day, from the night's Highlight.
+const result = (n: Pick<Night, 'rest' | 'highlight'>) =>
+  n.rest
+    ? { Icon: Moon, color: C.muted, label: 'Rest day' }
+    : n.highlight?.outcome === 'done'
+      ? { Icon: Check, color: C.green, label: 'Done' }
+      : n.highlight?.outcome === 'partly'
+        ? { Icon: AlarmClock, color: C.orange, label: 'Partly' }
+        : { Icon: X, color: C.red, label: 'Not done' };
+
+// F34 WK-1: result icon, day and date, the note (or the Highlight), focus dots, chevron.
+function NightRow({ n, onPress }: { n: Night; onPress: () => void }) {
+  const { Icon, color } = result(n);
+  const [day, ...date] = dayTitle(n.date).split(' ');
+  return (
+    <Pressable accessibilityRole="button" onPress={onPress} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 12, borderTopWidth: 1, borderTopColor: C.s2 }}>
+      <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: `${color}26`, alignItems: 'center', justifyContent: 'center' }}>
+        <Icon size={18} color={color} />
+      </View>
+      <View style={{ flex: 1, gap: 2 }}>
+        <Text style={[s.body, { fontSize: 15 }]}>
+          <Text style={{ fontWeight: '700' }}>{day}</Text> <Text style={{ color: C.muted }}>{date.join(' ')}</Text>
+        </Text>
+        <Text numberOfLines={1} style={[s.body, { color: C.muted }]}>
+          {n.reflection?.note || n.highlight?.title || (n.rest ? 'Rest day' : '')}
+        </Text>
+      </View>
+      {n.reflection && <Dots n={n.reflection.focus} />}
+      <ChevronRight size={16} color={C.faint} />
+    </Pressable>
+  );
+}
+
+// F68 WK-5: one past date, read-only. That night's Reflect, then what happened, as in Action.
+function PastDay({ date, today, back }: { date: PlanDate; today: PlanDate; back: () => void }) {
+  const plan = planOf(date);
+  const reflection = repo.reflections(date, date)[0];
+  const highlight = highlightOf(plan);
+  const qiyam = repo.qiyam(date, date);
+  const res = result({ rest: repo.restDays().includes(date), highlight });
+  return (
+    <ScrollView style={{ backgroundColor: C.bg }} contentContainerStyle={[s.screen, { paddingBottom: TAB_INSET }]}>
+      <View>
+        <Pressable accessibilityRole="button" accessibilityLabel="Back to this week" onPress={back} style={[s.row, { gap: 2 }]}>
+          <ChevronLeft size={14} color={C.muted} />
+          <Kicker>This week</Kicker>
+        </Pressable>
+        <Text style={s.title}>{dayTitle(date)}</Text>
+      </View>
+      <View style={[s.card, { padding: 16, gap: 10 }]}>
+        <View style={[s.row, { justifyContent: 'space-between' }]}>
+          <View style={[s.row, { gap: 6 }]}>
+            <Moon size={14} color={C.purple} />
+            <Kicker color={C.purple}>Reflect</Kicker>
+          </View>
+          <Text style={{ color: res.color, fontWeight: '700' }}>{res.label}</Text>
+        </View>
+        {highlight && (
+          <View style={[s.row, { gap: 6 }]}>
+            <Star size={16} color={C.text} />
+            <Text style={[s.section, { flex: 1 }]}>{highlight.title}</Text>
+          </View>
+        )}
+        {!!reflection?.note && <Text style={[s.body, { color: C.muted }]}>{reflection.note}</Text>}
+        {reflection && (
+          <View style={[s.row, { justifyContent: 'space-between' }]}>
+            <Text style={[s.body, { color: C.muted }]}>Focus</Text>
+            <Dots n={reflection.focus} />
+          </View>
+        )}
+        <View style={[s.row, { justifyContent: 'space-between' }]}>
+          <Text style={[s.body, { color: C.muted }]}>Qiyam</Text>
+          <Text style={[s.body, { color: C.muted }]}>{qiyam.length ? qiyam.map((q) => (q.minutes ? `${q.title} ${formatMin(q.minutes)}` : q.title)).join(', ') : 'Nothing'}</Text>
+        </View>
+      </View>
+      <Kicker>What happened</Kicker>
+      <ActionTab day={{ date, plan, today, save: () => undefined }} readOnly />
+    </ScrollView>
+  );
+}
+
+// F34 WK-1, F35 WK-2, F61 WK-4: this week's numbers so far, a waiting review on top, then the Reflect history,
+// paged per week into earlier weeks [S51-S54, D22]. Badges moved to their own screen (F69).
 // Re-renders on `version` (app refresh) without remounting, so an open sheet survives [F9].
-export default function Week({ onSettings }: { onSettings: () => void; version: number }) {
+export default function Week({ onMenu }: { onMenu: () => void; version: number }) {
   const [, bump] = useState(0);
   const [reviewing, setReviewing] = useState(false);
-  const [detail, setDetail] = useState<BadgeStatus>();
+  const [past, setPast] = useState<PlanDate>();
   const now = new Date();
   const today = localDate(now, systemClock.timeZone);
   const ws = weekStart(today);
   const open = openDatesNow(now);
   const review = pendingReview();
-  const h = loadHistory(repo, repo.library()!, today, open);
-  const statuses: BadgeStatus[] = h ? badges(h, repo.badges()) : BADGES.map((b) => ({ ...b, progress: 0, earned: false }));
   const rws = review && reviewWeekStart(review);
   const firstDays = !repo.reflections('0000-01-01', today).length;
+  const first = firstDay(repo);
+  const fromOf = (w: number) => addDays(ws, -7 * (w - 1));
+  const more = (w: number) => !!first && fromOf(w) > first;
+  // The next page: one more week, or more until a night shows up or day 1 is reached.
+  const nextPage = (w: number) => {
+    let n = w + 1;
+    while (more(n) && !nights(fromOf(n), addDays(fromOf(w), -1)).length) n++;
+    return n;
+  };
+  const [weeks, setWeeks] = useState(() => (nights(fromOf(1), today).length ? 1 : nextPage(1)));
+  const history = nights(fromOf(weeks), today);
 
+  if (past) return <PastDay date={past} today={today} back={() => setPast(undefined)} />;
   return (
-    <ScrollView style={{ backgroundColor: C.bg }} contentContainerStyle={[s.screen, { paddingBottom: TAB_INSET }]}>
-      <Header kicker={weekRange(ws)} title="This week" onSettings={onSettings} />
+    <ScrollView
+      style={{ backgroundColor: C.bg }}
+      contentContainerStyle={[s.screen, { paddingBottom: TAB_INSET }]}
+      scrollEventThrottle={200}
+      onScroll={({ nativeEvent: e }) => {
+        if (more(weeks) && e.contentOffset.y + e.layoutMeasurement.height >= e.contentSize.height - 300) setWeeks(nextPage(weeks));
+      }}
+    >
+      <Header kicker={weekRange(ws)} title="This week" onMenu={onMenu} />
 
       {review && rws && (
         // A review day without its review is offered here until done, with its own reminder [D35].
@@ -121,12 +251,17 @@ export default function Week({ onSettings }: { onSettings: () => void; version: 
         <StatsCard weekStart={ws} until={today} openDates={open} plans={repo.plans(ws, today)} qiyam={repo.qiyam(ws, today)} />
       )}
 
-      <View style={[s.row, { justifyContent: 'space-between', marginTop: 12 }]}>
-        <Text style={[s.section, { fontSize: 20 }]}>Badges</Text>
-        <Text style={[s.body, { color: C.muted }]}>{statuses.filter((b) => b.earned).length} earned</Text>
-      </View>
-      <JarGrid statuses={statuses} onPick={setDetail} />
-      {firstDays && <Text style={[s.body, { color: C.muted, textAlign: 'center' }]}>Tap a jar to see how to fill it.</Text>}
+      <Kicker>Reflect history</Kicker>
+      {history.length ? (
+        <View style={{ backgroundColor: C.s1, borderRadius: R.card, overflow: 'hidden', marginTop: -1 }}>
+          {history.map((n) => (
+            <NightRow key={n.date} n={n} onPress={() => setPast(n.date)} />
+          ))}
+        </View>
+      ) : (
+        // F61: first days
+        <EmptyState icon={Moon} color={C.purple} title="No nights yet" body="Each evening Reflect adds a line here: your Highlight, focus and note." />
+      )}
 
       {reviewing && review && rws && (
         <Sheet
@@ -147,12 +282,34 @@ export default function Week({ onSettings }: { onSettings: () => void; version: 
           <Text style={s.caption}>Adjust next week in Templates, then close the week.</Text>
         </Sheet>
       )}
+    </ScrollView>
+  );
+}
+
+// F69 BG-1: the jar grid on its own screen, opened from the drawer [D33]. Tap a jar for F36.
+export function Badges({ onBack }: { onBack: () => void }) {
+  const [detail, setDetail] = useState<BadgeStatus>();
+  const statuses = badgeStatuses();
+  return (
+    <ScrollView style={{ backgroundColor: C.bg }} contentContainerStyle={s.screen}>
+      <View>
+        <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={onBack} style={[s.row, { gap: 2 }]}>
+          <ChevronLeft size={14} color={C.muted} />
+          <Kicker>Back</Kicker>
+        </Pressable>
+        <View style={[s.row, { justifyContent: 'space-between', alignItems: 'flex-end' }]}>
+          <Text style={s.title}>Badges</Text>
+          <Text style={[s.body, { color: C.muted }]}>{statuses.filter((b) => b.earned).length} earned</Text>
+        </View>
+      </View>
+      <JarGrid statuses={statuses} onPick={setDetail} />
+      <Text style={[s.body, { color: C.muted, textAlign: 'center' }]}>Tap a jar to see how to fill it.</Text>
       {detail && <BadgeSheet b={detail} close={() => setDetail(undefined)} />}
     </ScrollView>
   );
 }
 
-// F36 WK-3: tap a jar for its rule, progress and the date earned.
+// F36 WK-3: tap a jar on the Badges screen for its rule, progress and the date earned.
 function BadgeSheet({ b, close }: { b: BadgeStatus; close: () => void }) {
   const done = Math.round(b.progress * b.target);
   return (
@@ -251,7 +408,7 @@ export function Jar({ b, size = 88 }: { b: BadgeStatus; size?: number }) {
   );
 }
 
-// F34 WK-1: the trophy grid of jars.
+// F69 BG-1: the trophy grid of jars.
 function JarGrid({ statuses, onPick }: { statuses: BadgeStatus[]; onPick: (b: BadgeStatus) => void }) {
   return (
     <View style={[s.row, { justifyContent: 'space-between', rowGap: 16 }]}>

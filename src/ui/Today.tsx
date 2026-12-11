@@ -46,7 +46,7 @@ export const range = (i: PlanItem) => `${hhmm(i.plannedStart!)} to ${hhmm(i.plan
 
 // Today [S17-S24, S36-S43, S81, S84]: F7-F15. Streak card, then Plan / Action / Review swipe tabs.
 // Tomorrow (F12) opens from tomorrow's circle in the streak card or the text button under the plan.
-export default function Today({ onSettings, onReflect, onTemplates }: { onSettings: () => void; onReflect: () => void; onTemplates: () => void; version: number }) {
+export default function Today({ onMenu, onReflect, onTemplates }: { onMenu: () => void; onReflect: () => void; onTemplates: () => void; version: number }) {
   const [, bump] = useState(0);
   const { width } = useWindowDimensions();
   const pager = useRef<ScrollViewInstance>(null);
@@ -72,7 +72,7 @@ export default function Today({ onSettings, onReflect, onTemplates }: { onSettin
   return (
     <View style={{ flex: 1, backgroundColor: C.bg }}>
       <View style={{ paddingTop: 64, paddingHorizontal: 16, gap: 12 }}>
-        <Header kicker={dayTitle(date)} title={tomorrow ? 'Tomorrow' : 'Today'} onSettings={onSettings} />
+        <Header kicker={dayTitle(date)} title={tomorrow ? 'Tomorrow' : 'Today'} onMenu={onMenu} />
         {tomorrow ? (
           <Segmented options={['Today', 'Tomorrow'] as const} value="Tomorrow" onChange={(v) => v === 'Today' && setDate(today)} />
         ) : (

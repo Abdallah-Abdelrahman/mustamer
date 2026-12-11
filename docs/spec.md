@@ -124,7 +124,7 @@ Mustamer is a personal iPhone app based on the *Make Time* method: Highlight, th
     - Qiyam: nights with anything recorded ("3 of 7") and time per activity [D57, D60]
     so that I can adjust next week's templates [D22].
 54. As the user, I want to open the Week tab at any time to see this week's numbers so far, so that I don't have to wait until Friday.
-55. As the user, I want all badges shown as a trophy grid of round jars on the Week tab [D33]. Earned badges show as gold medals. In-progress badges show as jars filled with liquid to their progress level, for example Fajr 5/7 is about 71% full. One-off badges stay as empty jars until earned. This way I see what's close to being earned [D33, D34].
+55. As the user, I want all badges shown as a trophy grid of round jars on a Badges screen opened from the menu drawer [D33]. Earned badges show as gold medals. In-progress badges show as jars filled with liquid to their progress level, for example Fajr 5/7 is about 71% full. One-off badges stay as empty jars until earned. This way I see what's close to being earned [D33, D34].
 56. As the user, I want the jar liquid to move in one slow, low wave (about a 2.6 s loop) with no sound, and to stay still when iOS Reduce Motion is on, so that the animation feels alive without being noisy [D34].
 
 ### Streaks
@@ -169,7 +169,7 @@ Mustamer is a personal iPhone app based on the *Make Time* method: Highlight, th
 72. As the user, I want imported custom sounds included in the backup, so that a restore brings everything back [D16, D46].
 
 ### Look and navigation
-73. As the user, I want bottom tabs Today, Week and Templates, with Settings as a gear icon at the top right, so that navigation stays minimal [D36].
+73. As the user, I want bottom tabs Today, Week and Templates, with Badges and Settings in a push drawer behind the menu button left of each tab title, so that navigation stays minimal [D36].
 74. As the user, I want an always-dark "night gold" look, so that the app feels the same everywhere [D38, D42]:
     - background #0f1115
     - gold for the Highlight

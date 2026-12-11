@@ -1,6 +1,6 @@
 // Design-system components, one per component on the design-system sheet [D80].
 import DateTimePicker from '@react-native-community/datetimepicker';
-import { AlarmClock, Check, ChevronRight, SlidersVertical, type LucideIcon } from 'lucide-react-native';
+import { AlarmClock, Check, ChevronRight, Menu, type LucideIcon } from 'lucide-react-native';
 import { Children, Fragment, useEffect, useState, type ReactNode } from 'react';
 import { Alert, KeyboardAvoidingView, Modal, Pressable, ScrollView, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { formatMin } from '../core/calendar';
@@ -142,18 +142,19 @@ export function Kicker({ children, color = C.muted }: { children: string; color?
 }
 
 // Screen header: date kicker, large title, settings button on the right.
-export function Header({ kicker, title, onSettings }: { kicker: string; title: string; onSettings?: () => void }) {
+// F34, F70: the menu button sits left of the title and opens the push drawer; no gear in the header [D36].
+export function Header({ kicker, title, onMenu }: { kicker: string; title: string; onMenu?: () => void }) {
   return (
-    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end' }}>
-      <View>
+    <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 12 }}>
+      {onMenu && (
+        <Pressable accessibilityRole="button" accessibilityLabel="Menu" onPress={onMenu} style={{ backgroundColor: C.s1, borderRadius: 999, padding: 11 }}>
+          <Menu size={20} color={C.muted} />
+        </Pressable>
+      )}
+      <View style={{ flex: 1 }}>
         <Kicker>{kicker}</Kicker>
         <Text style={s.title}>{title}</Text>
       </View>
-      {onSettings && (
-        <Pressable accessibilityRole="button" accessibilityLabel="Settings" onPress={onSettings} style={{ backgroundColor: C.s1, borderRadius: 999, padding: 9 }}>
-          <SlidersVertical size={18} color={C.muted} />
-        </Pressable>
-      )}
     </View>
   );
 }
