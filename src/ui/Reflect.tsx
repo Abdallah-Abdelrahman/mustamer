@@ -6,10 +6,10 @@ import { refresh } from '../adapters/refresh';
 import { previewSound } from '../adapters/sounds';
 import { systemClock } from '../adapters/systemClock';
 import { awardBadges, BADGES, loadHistory } from '../core/badges';
-import { running } from '../core/actions';
+import { closeRunning, prefilledEnd, running } from '../core/actions';
 import { addDays, formatMin, localDate, reflectDate } from '../core/calendar';
 import { liveActivities } from '../core/library';
-import { highlightOf } from '../core/plan';
+import { highlightOf, type PlanItem } from '../core/plan';
 import { prayerTimes } from '../core/prayer';
 import {
   addQiyam,
@@ -24,6 +24,8 @@ import {
   rateHighlight,
   removeQiyam,
   reviewWeekStart,
+  runningBefore,
+  runningOf,
   setEnd,
   setFocus,
   setReason,
@@ -39,7 +41,7 @@ import { CELEBRATION_SOUND } from '../core/sounds';
 import { weeklyStats } from '../core/stats';
 import { repo } from './db';
 import { hhmm } from './fields';
-import { addMin, Btn, Chip, EmptyState, ErrorText, Group, Kicker, Row, SlotPicker, Tag, TimeSheet } from './kit';
+import { addMin, Btn, Chip, EmptyState, ErrorText, Group, Kicker, Row, Sheet, SlotPicker, Tag, TimeSheet } from './kit';
 import { C, R, s } from './theme';
 import { dayTitle, HighlightCard, slotOf, WeekStrip } from './Today';
 import { Jar, openDatesNow } from './Week';
@@ -174,31 +176,70 @@ function Step(p: StepProps) {
   }
 }
 
-// F66 RF-11: started tasks that never got a Done; ends prefilled with start + planned length, tap one to change it [D50].
-function RunningStep({ draft, set }: StepProps) {
+// F66 RF-11: started tasks that never got a Done, from any date up to the one reflected, oldest first; ends
+// prefilled with start + planned length, tap one to change it [D50]. Also the app-open sheet below.
+function RunningList({ items, ends, setEnd: change }: { items: PlanItem[]; ends: Record<string, Date>; setEnd: (id: string, end: Date) => void }) {
   const [editing, setEditing] = useState<string>();
-  const item = running(draft.plan).find((i) => i.id === editing);
+  const item = items.find((i) => i.id === editing);
   return (
     <>
       <Text style={[s.body, { color: C.muted }]}>These never got a Done. When did they end?</Text>
       <Group>
-        {running(draft.plan).map((i) => (
-          <Row key={i.id} label={`${i.title} · started ${hhmm(i.actualStart!)}`} value={`ended ${hhmm(draft.ends[i.id])}`} valueColor={C.gold} onPress={() => setEditing(i.id)} />
+        {items.map((i) => (
+          <Row
+            key={i.id}
+            label={`${i.title} · ${dayTitle(i.planDate).split(' ')[0]} started ${hhmm(i.actualStart!)}`}
+            value={`ended ${hhmm(ends[i.id])}`}
+            valueColor={C.gold}
+            onPress={() => setEditing(i.id)}
+          />
         ))}
       </Group>
       <Text style={s.caption}>Prefilled with start plus planned length.</Text>
       {item && (
         <TimeSheet
           title={`${item.title} ended`}
-          value={hhmm(draft.ends[item.id])}
+          value={hhmm(ends[item.id])}
           onCancel={() => setEditing(undefined)}
           onDone={(v) => {
-            set(setEnd(draft, item.id, slotOf(draft.date, hhmm(item.actualStart!), v).end)); // past midnight rolls to the next day
+            change(item.id, slotOf(item.planDate, hhmm(item.actualStart!), v).end); // past midnight rolls to the next day
             setEditing(undefined);
           }}
         />
       )}
     </>
+  );
+}
+
+const RunningStep = ({ draft, set }: StepProps) => <RunningList items={runningOf(draft)} ends={draft.ends} setEnd={(id, end) => set(setEnd(draft, id, end))} />;
+
+// F66 on app open: a task left running on a day that's over and Reflect hasn't run since. "Looks right" closes
+// them with these ends; Cancel asks again next open. Nothing closes without me [D50].
+export function StillRunningSheet({ close }: { close: () => void }) {
+  const [plans] = useState(() => {
+    const st = repo.settings()!;
+    return runningBefore(repo, reflectDate(new Date(), systemClock.timeZone, (d) => prayerTimes(d, st.coordinates, st.prayerMethod).fajr));
+  });
+  const items = plans.flatMap(running).sort((a, b) => +a.actualStart! - +b.actualStart!);
+  const [ends, setEnds] = useState(() => Object.fromEntries(items.map((i) => [i.id, prefilledEnd(i)])));
+  const [error, setError] = useState('');
+  return (
+    <Sheet
+      title="Still running"
+      onCancel={close}
+      action={{
+        label: 'Looks right',
+        onPress: () => {
+          if (items.some((i) => ends[i.id] < i.actualStart!)) return setError('An end must be after its start.');
+          plans.forEach((p) => repo.savePlan(closeRunning(p, ends)));
+          refresh(repo);
+          close();
+        },
+      }}
+    >
+      <RunningList items={items} ends={ends} setEnd={(id, end) => setEnds({ ...ends, [id]: end })} />
+      <ErrorText>{error}</ErrorText>
+    </Sheet>
   );
 }
 

@@ -74,6 +74,11 @@ export const markBefore = (plan: DayPlan, since: Date): DayPlan => ({
 
 // Started but never closed: what Reflect's "Still running" step lists [D50, F66].
 export const running = (plan: DayPlan) => plan.items.filter((i) => open(i) && i.actualStart);
+// Its end is never guessed silently, only prefilled for me to confirm: start + planned length.
+export const prefilledEnd = (i: PlanItem) => new Date(+i.actualStart! + (+(i.plannedEnd ?? 0) - +(i.plannedStart ?? 0)));
+// "Looks right": every running task with an end closes as done at that end.
+export const closeRunning = (plan: DayPlan, ends: Record<string, Date>): DayPlan =>
+  running(plan).reduce((p, i) => (ends[i.id] ? applyEvent(p, { kind: 'done', itemId: i.id, at: ends[i.id] }) : p), plan);
 
 const mins = (ms: number) => Math.round(ms / MIN);
 

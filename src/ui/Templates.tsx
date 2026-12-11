@@ -52,7 +52,7 @@ const timingText = (t: Timing) => {
 type Save = (r: Library | string) => string | undefined;
 
 // F37 TP-1, F62 TP-8: weekday templates built from one activity library [S9-S16, S86].
-export default function Templates({ onSettings }: { onSettings: () => void }) {
+export default function Templates({ onMenu }: { onMenu: () => void }) {
   const [lib, setLib] = useState<Library>(() => repo.library()!);
   const [day, setDay] = useState<Weekday>(() => weekday(localDate(new Date(), systemClock.timeZone)));
   const [entry, setEntry] = useState<TemplateEntry | 'new'>();
@@ -75,7 +75,7 @@ export default function Templates({ onSettings }: { onSettings: () => void }) {
 
   return (
     <ScrollView style={{ backgroundColor: C.bg }} contentContainerStyle={[s.screen, { paddingBottom: TAB_INSET }]} keyboardShouldPersistTaps="handled">
-      <Header kicker="Routine" title="Templates" onSettings={onSettings} />
+      <Header kicker="Routine" title="Templates" onMenu={onMenu} />
       <Segmented options={SHORT} value={DAY[day]} onChange={(d) => setDay(WEEKDAYS[SHORT.indexOf(d)])} />
       <PrayersCard lib={lib} save={save} />
       {entries.length > 0 ? (

@@ -1,4 +1,4 @@
-import { missPending, qiyamEntry, running, settle } from './actions';
+import { closeRunning, missPending, prefilledEnd, qiyamEntry, running, settle } from './actions';
 import { addDays, dayCutoff, reflectDate, weekday, weekStart, type PlanDate, type Weekday } from './calendar';
 import type { Library } from './library';
 import { buildPlan, highlightOf, setHighlight, type DayPlan, type HighlightPick, type PlanContext } from './plan';
@@ -27,6 +27,7 @@ export type ReflectDraft = {
   date: PlanDate; // the plan date being reflected on
   step: ReflectStep;
   plan: DayPlan;
+  earlier: DayPlan[]; // earlier dates with a task still running: closed in the same step, saved on finish
   ends: Record<string, Date>; // "Still running": end per unclosed task, prefilled with start + planned length
   moveIds: string[];
   focus?: 1 | 2 | 3 | 4 | 5;
@@ -47,7 +48,7 @@ export const toExplain = (d: ReflectDraft) =>
 export const movable = (d: ReflectDraft) => d.plan.items.filter((i) => ['skipped', 'missed', 'partly'].includes(i.outcome));
 
 const applies = (d: ReflectDraft, ctx: ReflectContext, s: ReflectStep) =>
-  s === 'running' ? running(d.plan).length > 0
+  s === 'running' ? runningOf(d).length > 0
   : s === 'move' ? movable(d).length > 0
   : s === 'highlight' ? !!highlightOf(d.plan)
   : s === 'review' ? weekday(d.date) === ctx.weeklyReviewDay && reviewCounts(d.date, ctx.firstDay)
@@ -70,17 +71,16 @@ export function startReflect(repo: Repository, ctx: ReflectContext): ReflectDraf
   // A second Reflect would move tasks and build tomorrow twice.
   if (repo.reflections(date, date).length) return 'Reflect is already done for this day.';
   const plan = missPending(settle(saved, ctx.now, ctx.timeZone));
-  const ends = Object.fromEntries(
-    running(plan).map((i) => [i.id, new Date(i.actualStart!.getTime() + ((i.plannedEnd?.getTime() ?? 0) - (i.plannedStart?.getTime() ?? 0)))]),
-  );
-  const d: ReflectDraft = { date, step: 'skipped', plan, ends, moveIds: [], note: '', qiyam: [], qiyamNothing: false, celebrations: [] };
+  const earlier = runningBefore(repo, date);
+  const ends = Object.fromEntries([...earlier, plan].flatMap(running).map((i) => [i.id, prefilledEnd(i)]));
+  const d: ReflectDraft = { date, step: 'skipped', plan, earlier, ends, moveIds: [], note: '', qiyam: [], qiyamNothing: false, celebrations: [] };
   return enter(d, ctx, steps(d, ctx)[0], repo);
 }
 
 export const isLast = (d: ReflectDraft, ctx: ReflectContext) => steps(d, ctx).at(-1) === d.step;
 
 function stepError(d: ReflectDraft): string | null {
-  if (d.step === 'running' && running(d.plan).some((i) => d.ends[i.id] < i.actualStart!)) return 'An end must be after its start.';
+  if (d.step === 'running' && runningOf(d).some((i) => d.ends[i.id] < i.actualStart!)) return 'An end must be after its start.';
   if (d.step === 'skipped' && toExplain(d).some((i) => !i.skipReason)) return 'Give each skipped or missed task a reason.';
   if (d.step === 'highlight' && ['pending', 'missed'].includes(highlightOf(d.plan)!.outcome)) return 'Did you do your Highlight?';
   if (d.step === 'focus' && !d.focus) return 'Rate your focus from 1 to 5.';
@@ -94,9 +94,14 @@ export function next(d: ReflectDraft, ctx: ReflectContext, repo: Repository): Re
   const all = steps(d, ctx);
   const after = all[all.indexOf(d.step) + 1];
   // "Looks right" closes every unclosed task with its end [F66].
-  const closed = d.step === 'running' ? running(d.plan).reduce((x, i) => updateItem(x, i.id, { outcome: 'done', actualEnd: d.ends[i.id] }), d) : d;
+  const closed = d.step === 'running' ? { ...d, plan: closeRunning(d.plan, d.ends), earlier: d.earlier.map((p) => closeRunning(p, d.ends)) } : d;
   return after ? enter(closed, ctx, after, repo) : 'This is the last step: finish Reflect.';
 }
+
+// Plans before `date` with a task started and never closed: in Reflect, and on app open if Reflect hasn't run [D50].
+export const runningBefore = (repo: Repository, date: PlanDate) => repo.plans('0000-01-01', addDays(date, -1)).filter((p) => running(p).length);
+// "Still running" rows from any date up to the one reflected, oldest first.
+export const runningOf = (d: ReflectDraft) => [...d.earlier, d.plan].flatMap(running).sort((a, b) => +a.actualStart! - +b.actualStart!);
 
 // "Still running": tap a time to change when it ended.
 export const setEnd = (d: ReflectDraft, itemId: string, end: Date): ReflectDraft => ({ ...d, ends: { ...d.ends, [itemId]: end } });
@@ -166,6 +171,7 @@ export function finishReflect(d: ReflectDraft, ctx: ReflectContext, repo: Reposi
   const tomorrow = d.tomorrow!;
   // After midnight the untapped tasks are already missed; before it, missPending did it at start [D51].
   const plan = ctx.now >= dayCutoff(d.date, ctx.timeZone) ? settle(d.plan, ctx.now, ctx.timeZone) : d.plan;
+  d.earlier.forEach((p) => repo.savePlan(p));
   repo.savePlan(plan);
   repo.saveQiyam(d.date, d.qiyam);
   repo.saveReflection({ planDate: d.date, focus: d.focus!, note: d.note, qiyamNothing: d.qiyamNothing, completedAt: ctx.now });

@@ -1,7 +1,7 @@
 import { atLocal } from './calendar';
 import { seedLibrary } from './library';
 import type { DayPlan, PlanItem } from './plan';
-import { finishReflect, next, setEnd, pickTomorrowHighlight, qiyamNothing, rateHighlight, setFocus, setReason, startReflect, toggleMove, type ReflectContext, type ReflectDraft } from './reflect';
+import { finishReflect, next, runningOf, setEnd, pickTomorrowHighlight, qiyamNothing, rateHighlight, setFocus, setReason, startReflect, toggleMove, type ReflectContext, type ReflectDraft } from './reflect';
 import { createRepository, memoryRows } from './repository';
 
 const tz = 'Africa/Cairo';
@@ -85,4 +85,17 @@ test('Reflect lists started tasks that never got a Done, ends prefilled with sta
   d = ok(next(setEnd(d, 'gym', at(fri, '16:55')), ctx, repo));
   expect(d.step).toBe('skipped'); // always shown, empty here [F60]
   expect(d.plan.items.map((i) => [i.outcome, i.actualEnd])).toEqual([['done', at(fri, '16:55')]]);
+});
+
+test('a task started yesterday with no Done shows in today\'s Still running and closes with the prefilled end [D50]', () => {
+  const repo = createRepository(memoryRows());
+  const thu = '2026-12-17';
+  const gym = { ...item('gym', '16:00'), planDate: thu, plannedStart: at(thu, '16:00'), plannedEnd: at(thu, '16:30'), actualStart: at(thu, '16:10') };
+  repo.savePlan({ date: thu, status: 'built', droppedEntryIds: [], items: [gym] });
+  repo.savePlan({ date: fri, status: 'built', droppedEntryIds: [], items: [] });
+  const ctx: ReflectContext = { now: at(fri, '21:30'), timeZone: tz, lib: seedLibrary(), prayersOf: t, weeklyReviewDay: 'thu', firstDay: thu };
+  let d: ReflectDraft = ok(startReflect(repo, ctx));
+  expect([d.step, runningOf(d).map((i) => i.id), d.ends.gym]).toEqual(['running', ['gym'], at(thu, '16:40')]);
+  d = ok(next(d, ctx, repo));
+  expect(d.earlier[0].items.map((i) => [i.outcome, i.actualEnd])).toEqual([['done', at(thu, '16:40')]]);
 });
