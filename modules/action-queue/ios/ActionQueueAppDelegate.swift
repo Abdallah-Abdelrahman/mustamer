@@ -12,10 +12,15 @@ public class ActionQueueAppDelegate: ExpoAppDelegateSubscriber {
     let start = UNNotificationAction(identifier: "start", title: "Start", options: [], icon: UNNotificationActionIcon(systemImageName: "play.fill"))
     let snooze = UNNotificationAction(identifier: "snooze", title: "Snooze 10 min", options: [], icon: UNNotificationActionIcon(systemImageName: "timer"))
     let skip = UNNotificationAction(identifier: "skip", title: "Skip", options: [.destructive], icon: UNNotificationActionIcon(systemImageName: "xmark"))
+    let done = UNNotificationAction(identifier: "done", title: "Done", options: [], icon: UNNotificationActionIcon(systemImageName: "checkmark"))
+    let still = UNNotificationAction(identifier: "still", title: "Still going", options: [], icon: UNNotificationActionIcon(systemImageName: "alarm"))
     UNUserNotificationCenter.current().setNotificationCategories([
       UNNotificationCategory(identifier: "task", actions: [start, snooze, skip], intentIdentifiers: []),
       // after the 3rd snooze there is no Snooze button
       UNNotificationCategory(identifier: "task-final", actions: [start, skip], intentIdentifiers: []),
+      // F65 end nudge: Done records the end without opening the app; Still going asks once more [D50]
+      UNNotificationCategory(identifier: "task-end", actions: [done, still], intentIdentifiers: []),
+      UNNotificationCategory(identifier: "task-end-final", actions: [done], intentIdentifiers: []),
       // a tap opens the Reflect flow; "Later" pushes tonight's reminder 30 min [D10]
       UNNotificationCategory(
         identifier: "reflect",
@@ -35,10 +40,11 @@ final class TaskActionHandler: NotificationDelegate {
   static let maxSnoozes = 3
   static let snoozeSeconds: TimeInterval = 10 * 60
   static let laterSeconds: TimeInterval = 30 * 60
+  static let stillSeconds: TimeInterval = 15 * 60
 
   func didReceive(_ response: UNNotificationResponse, completionHandler: @escaping () -> Void) -> Bool {
     let action = response.actionIdentifier
-    guard ["start", "snooze", "skip", "later"].contains(action) else { return false }
+    guard ["start", "snooze", "skip", "later", "done", "still"].contains(action) else { return false }
     let request = response.notification.request
     let parts = request.identifier.components(separatedBy: ":")
     guard parts.count >= 3, let n = Int(parts[parts.count - 1]) else { return false }
@@ -61,9 +67,32 @@ final class TaskActionHandler: NotificationDelegate {
         return
       }
       center.getPendingNotificationRequests { pending in
-        // Any tap ends the current chain: cancel the pending nudge and snoozed alert.
-        let followUps = pending.filter { $0.identifier.hasPrefix("\(item):nudge:") || $0.identifier.hasPrefix("\(item):snooze:") }
+        // Any tap ends the current chain: cancel the pending nudge, snoozed alert and end nudge.
+        let followUps = pending.filter { r in ["nudge", "snooze", "end"].contains { r.identifier.hasPrefix("\(item):\($0):") } }
         center.removePendingNotificationRequests(withIdentifiers: followUps.map(\.identifier))
+        // Start: one end nudge at start + planned length, with the task's soft chime [D50, F65].
+        let info = request.content.userInfo
+        if action == "start", let minutes = (info["endMin"] as? NSNumber)?.doubleValue, let title = info["endTitle"] as? String {
+          let end = UNMutableNotificationContent()
+          let clock = DateFormatter()
+          clock.locale = Locale(identifier: "en_GB")
+          clock.dateFormat = "HH:mm"
+          end.title = title
+          end.body = "Started \(clock.string(from: Date())). Tap Done when you finish."
+          let sound = info["endSound"] as? String ?? "default"
+          end.sound = sound == "default" ? UNNotificationSound.default : UNNotificationSound(named: UNNotificationSoundName(rawValue: sound))
+          end.categoryIdentifier = "task-end"
+          done.enter()
+          let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, minutes * 60), repeats: false)
+          center.add(UNNotificationRequest(identifier: "\(item):end:0", content: end, trigger: trigger)) { _ in done.leave() }
+        }
+        // Still going: the same nudge once more 15 min later, then Done only.
+        if action == "still" && n == 0, let again = request.content.mutableCopy() as? UNMutableNotificationContent {
+          again.categoryIdentifier = "task-end-final"
+          done.enter()
+          let trigger = UNTimeIntervalNotificationTrigger(timeInterval: Self.stillSeconds, repeats: false)
+          center.add(UNNotificationRequest(identifier: "\(item):end:1", content: again, trigger: trigger)) { _ in done.leave() }
+        }
         if action == "snooze" && n < Self.maxSnoozes {
           let nudge = followUps.first { $0.identifier.hasPrefix("\(item):nudge:") }?.content ?? request.content
           // The snoozed alert keeps the tapped text but takes the nudge's sound: a prayer's adhan plays only

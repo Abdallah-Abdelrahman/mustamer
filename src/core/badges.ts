@@ -61,7 +61,7 @@ export function badges(h: History, stored: BadgeAward[] = []): BadgeStatus[] {
 
   // 6. Zero-Skip Day, final days only.
   const zeroSkip = final.find((d) => {
-    const planned = plan.get(d)?.items.filter((i) => i.plannedStart && !i.unscheduled) ?? [];
+    const planned = plan.get(d)?.items.filter((i) => i.plannedStart && !i.unscheduled && !i.before) ?? [];
     return planned.length >= 3 && planned.every((i) => i.outcome !== 'skipped' && i.outcome !== 'missed');
   });
 

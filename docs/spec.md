@@ -51,7 +51,7 @@ Mustamer is a personal iPhone app based on the *Make Time* method: Highlight, th
 1. As the user, I want to install Mustamer by sideloading an unsigned IPA through SideStore, so that I don't have to pay for an Apple developer account [D1, D3].
 2. As the user, I want first-run setup to ask for notification permission and explain why, so that alerts work from day one.
 3. As the user, I want first-run setup to ask for location permission for prayer times, with a manual country and city option if I decline, so that prayer-linked activities have correct times [D18].
-4. As the user, I want to choose a prayer calculation method during setup, so that the times match my local mosque [D43].
+4. As the user, I want to choose a prayer calculation method during setup, so that the times match my local masjid [D43].
 5. As the user, I want to create my first activities during setup, each with a name, default duration and notification sound, so that templates can use them right away [D45].
 6. As the user, I want to hear each sound while I choose it, so that I pick sounds I'll actually notice [D45, D49].
 7. As the user, I want to set my evening Reflect time and weekly review day and time during setup, so that the evening flow starts on day one [D10, D35].
@@ -321,7 +321,7 @@ D29 named the examples: first full week, 7/30/100-day Highlight streaks, zero-sk
   - day boundary: missed at midnight, Reflect after midnight counting for the day before, nothing planned in the Qiyam slot
   - notification planner: three alerts per task, the 64-pending budget, snooze chain (max 3)
   - streaks: freeze per streak, freeze adds 0, rest days, day 1, days never opened
-- **Dropped:** Maestro UI smoke, DST time-zone matrix, backup round-trip test, adapter tests, per-badge and weekly-stats tests, prayer timetable fixtures (Abdallah checks prayer times against his mosque on day 1).
+- **Dropped:** Maestro UI smoke, DST time-zone matrix, backup round-trip test, adapter tests, per-badge and weekly-stats tests, prayer timetable fixtures (Abdallah checks prayer times against his masjid on day 1).
 - **Manual test script for Abdallah** (a short checklist shipped with each build in the release notes):
   - alerts fire with the right sounds while the app is closed
   - Start / Snooze / Skip on the lock screen are recorded

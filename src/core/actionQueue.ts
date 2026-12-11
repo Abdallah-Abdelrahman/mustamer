@@ -1,7 +1,7 @@
 // A notification button tap, saved by the native delegate even while the app is closed (D55).
 export type QueuedAction = {
   id: string; // notification ID `{planItemId}:{kind}:{n}`
-  action: 'start' | 'snooze' | 'skip' | 'later'; // later: Reflect reminder pushed 30 min [D10]
+  action: 'start' | 'snooze' | 'skip' | 'later' | 'done' | 'still'; // later: Reflect reminder pushed 30 min [D10]; done / still: the end nudge [D50]
   at: number; // epoch ms
 };
 

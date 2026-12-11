@@ -1,13 +1,14 @@
-import { missPending, qiyamEntry, settle } from './actions';
+import { missPending, qiyamEntry, running, settle } from './actions';
 import { addDays, dayCutoff, reflectDate, weekday, weekStart, type PlanDate, type Weekday } from './calendar';
 import type { Library } from './library';
 import { buildPlan, highlightOf, setHighlight, type DayPlan, type HighlightPick, type PlanContext } from './plan';
 import type { PrayerTimes } from './prayer';
 import type { BadgeAward, QiyamEntry, Repository } from './repository';
 
-// Story 46 order [D21]. Steps with nothing to show are passed over.
-export type ReflectStep = 'skipped' | 'move' | 'highlight' | 'focus' | 'qiyam' | 'tomorrow' | 'review' | 'celebrate' | 'done';
-const INPUT_STEPS: ReflectStep[] = ['skipped', 'move', 'highlight', 'focus', 'qiyam', 'tomorrow', 'review'];
+// Story 46 order [D21]. Steps with nothing to show are passed over; 'skipped' always shows (F60 when empty).
+// 'running' comes first when a started task never got a Done [D50, F66].
+export type ReflectStep = 'running' | 'skipped' | 'move' | 'highlight' | 'focus' | 'qiyam' | 'tomorrow' | 'review' | 'celebrate' | 'done';
+const INPUT_STEPS: ReflectStep[] = ['running', 'skipped', 'move', 'highlight', 'focus', 'qiyam', 'tomorrow', 'review'];
 
 export const SKIP_REASONS = ['tired', 'interrupted', 'overplanned', 'forgot', 'other'] as const; // [D20]
 export type SkipReason = (typeof SKIP_REASONS)[number];
@@ -26,6 +27,7 @@ export type ReflectDraft = {
   date: PlanDate; // the plan date being reflected on
   step: ReflectStep;
   plan: DayPlan;
+  ends: Record<string, Date>; // "Still running": end per unclosed task, prefilled with start + planned length
   moveIds: string[];
   focus?: 1 | 2 | 3 | 4 | 5;
   note: string;
@@ -45,7 +47,7 @@ export const toExplain = (d: ReflectDraft) =>
 export const movable = (d: ReflectDraft) => d.plan.items.filter((i) => ['skipped', 'missed', 'partly'].includes(i.outcome));
 
 const applies = (d: ReflectDraft, ctx: ReflectContext, s: ReflectStep) =>
-  s === 'skipped' ? toExplain(d).length > 0
+  s === 'running' ? running(d.plan).length > 0
   : s === 'move' ? movable(d).length > 0
   : s === 'highlight' ? !!highlightOf(d.plan)
   : s === 'review' ? weekday(d.date) === ctx.weeklyReviewDay && reviewCounts(d.date, ctx.firstDay)
@@ -68,13 +70,17 @@ export function startReflect(repo: Repository, ctx: ReflectContext): ReflectDraf
   // A second Reflect would move tasks and build tomorrow twice.
   if (repo.reflections(date, date).length) return 'Reflect is already done for this day.';
   const plan = missPending(settle(saved, ctx.now, ctx.timeZone));
-  const d: ReflectDraft = { date, step: 'skipped', plan, moveIds: [], note: '', qiyam: [], qiyamNothing: false, celebrations: [] };
+  const ends = Object.fromEntries(
+    running(plan).map((i) => [i.id, new Date(i.actualStart!.getTime() + ((i.plannedEnd?.getTime() ?? 0) - (i.plannedStart?.getTime() ?? 0)))]),
+  );
+  const d: ReflectDraft = { date, step: 'skipped', plan, ends, moveIds: [], note: '', qiyam: [], qiyamNothing: false, celebrations: [] };
   return enter(d, ctx, steps(d, ctx)[0], repo);
 }
 
 export const isLast = (d: ReflectDraft, ctx: ReflectContext) => steps(d, ctx).at(-1) === d.step;
 
 function stepError(d: ReflectDraft): string | null {
+  if (d.step === 'running' && running(d.plan).some((i) => d.ends[i.id] < i.actualStart!)) return 'An end must be after its start.';
   if (d.step === 'skipped' && toExplain(d).some((i) => !i.skipReason)) return 'Give each skipped or missed task a reason.';
   if (d.step === 'highlight' && ['pending', 'missed'].includes(highlightOf(d.plan)!.outcome)) return 'Did you do your Highlight?';
   if (d.step === 'focus' && !d.focus) return 'Rate your focus from 1 to 5.';
@@ -87,8 +93,13 @@ export function next(d: ReflectDraft, ctx: ReflectContext, repo: Repository): Re
   if (error) return error;
   const all = steps(d, ctx);
   const after = all[all.indexOf(d.step) + 1];
-  return after ? enter(d, ctx, after, repo) : 'This is the last step: finish Reflect.';
+  // "Looks right" closes every unclosed task with its end [F66].
+  const closed = d.step === 'running' ? running(d.plan).reduce((x, i) => updateItem(x, i.id, { outcome: 'done', actualEnd: d.ends[i.id] }), d) : d;
+  return after ? enter(closed, ctx, after, repo) : 'This is the last step: finish Reflect.';
 }
+
+// "Still running": tap a time to change when it ended.
+export const setEnd = (d: ReflectDraft, itemId: string, end: Date): ReflectDraft => ({ ...d, ends: { ...d.ends, [itemId]: end } });
 
 const updateItem = (d: ReflectDraft, id: string, fields: object): ReflectDraft => ({
   ...d,

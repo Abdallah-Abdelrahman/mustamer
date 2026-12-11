@@ -1,5 +1,5 @@
 import { DateTime } from 'luxon';
-import { drainQueue, settle } from './actions';
+import { drainQueue, markBefore, settle } from './actions';
 import type { QueuedAction } from './actionQueue';
 import { addDays, localDate, type PlanDate } from './calendar';
 import { foldPrayers } from './library';
@@ -39,7 +39,10 @@ export function prepareWindow(repo: Repository, queue: QueuedAction[], now: Date
     return date === today && existing?.status !== 'built' ? (buildPlan(existing, ctx) as DayPlan) : syncTemplate(existing, ctx);
   });
   const past = repo.plans(addDays(today, -PAST_DAYS), addDays(today, -1));
-  const plans = drainQueue([...past, ...window], queue.filter((q) => q.action !== 'later')).map((p) => settle(p, now, timeZone));
+  const installed = settings.installedAt && localDate(settings.installedAt, timeZone);
+  const plans = drainQueue([...past, ...window], queue.filter((q) => q.action !== 'later'))
+    .map((p) => (p.date === installed ? markBefore(p, settings.installedAt!) : p)) // day one [D56]
+    .map((p) => settle(p, now, timeZone));
   plans.forEach((p) => repo.savePlan(p));
 
   const reviewed = repo.reviews();

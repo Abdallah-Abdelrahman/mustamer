@@ -1,10 +1,10 @@
-import { ChevronLeft, ChevronRight, Mosque, Play, Plus } from 'lucide-react-native';
+import { ChevronLeft, ChevronRight, List, Mosque as MasjidIcon, Music, Play, Plus } from 'lucide-react-native';
 import { useState } from 'react';
 import { Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { refresh } from '../adapters/refresh';
 import { importSound, previewSound } from '../adapters/sounds';
 import { systemClock } from '../adapters/systemClock';
-import { addDays, localDate, weekday, WEEKDAYS, type Weekday } from '../core/calendar';
+import { addDays, formatMin, localDate, weekday, WEEKDAYS, type Weekday } from '../core/calendar';
 import {
   addActivity,
   addEntry,
@@ -26,21 +26,14 @@ import { prayerTimes, resolveTiming, type Prayer, type Timing } from '../core/pr
 import type { Sound } from '../core/repository';
 import { BUILTIN_SOUNDS, IMPORT_NOTE } from '../core/sounds';
 import { repo } from './db';
-import { DAY_NAMES, groupOnScreen, hhmm } from './fields';
-import { Btn, Chip, confirm, ErrorText, Group, Header, Kicker, nextFreeSlot, Row, Segmented, Sheet, SlotPicker } from './kit';
+import { DAY_NAMES, DAY_OPTIONS, groupOnScreen, hhmm, PickSheet, PRAYERS } from './fields';
+import { Btn, Chip, confirm, EmptyState, ErrorText, Group, Header, Kicker, nextFreeSlot, Row, Segmented, Sheet, SlotPicker, TAB_INSET } from './kit';
 import { C, s } from './theme';
 
 const DAY: Record<Weekday, string> = { sat: 'Sat', sun: 'Sun', mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri' };
 const SHORT = WEEKDAYS.map((d) => DAY[d]);
 const allSounds = () => [...BUILTIN_SOUNDS, ...repo.sounds()];
 const soundName = (id: string) => allSounds().find((x) => x.id === id)?.name ?? 'sound';
-const PRAYERS: [Prayer, string][] = [
-  ['fajr', 'Fajr'],
-  ['dhuhr', 'Dhuhr'],
-  ['asr', 'Asr'],
-  ['maghrib', 'Maghrib'],
-  ['isha', 'Isha'],
-];
 
 // Entries are checked against the next date of their weekday, with that date's prayer times [D58].
 function checkFor(day: Weekday): EntryCheck {
@@ -58,12 +51,12 @@ const timingText = (t: Timing) => {
 
 type Save = (r: Library | string) => string | undefined;
 
-// F37 TP-1: weekday templates built from one activity library [S9-S16, S86].
+// F37 TP-1, F62 TP-8: weekday templates built from one activity library [S9-S16, S86].
 export default function Templates({ onSettings }: { onSettings: () => void }) {
   const [lib, setLib] = useState<Library>(() => repo.library()!);
   const [day, setDay] = useState<Weekday>(() => weekday(localDate(new Date(), systemClock.timeZone)));
   const [entry, setEntry] = useState<TemplateEntry | 'new'>();
-  const [copying, setCopying] = useState(false);
+  const [copying, setCopying] = useState<'to' | 'from'>();
   const [libraryOpen, setLibraryOpen] = useState(false);
   // Every change saves and refreshes plans and alerts [spec module 4]; a refused change returns its message.
   const save: Save = (r) => {
@@ -81,29 +74,49 @@ export default function Templates({ onSettings }: { onSettings: () => void }) {
   const nameOf = (id: string) => lib.activities.find((a) => a.id === id)?.name ?? '?';
 
   return (
-    <ScrollView style={{ backgroundColor: C.bg }} contentContainerStyle={s.screen} keyboardShouldPersistTaps="handled">
+    <ScrollView style={{ backgroundColor: C.bg }} contentContainerStyle={[s.screen, { paddingBottom: TAB_INSET }]} keyboardShouldPersistTaps="handled">
       <Header kicker="Routine" title="Templates" onSettings={onSettings} />
       <Segmented options={SHORT} value={DAY[day]} onChange={(d) => setDay(WEEKDAYS[SHORT.indexOf(d)])} />
       <PrayersCard lib={lib} save={save} />
-      <Kicker>{DAY_NAMES[day]}</Kicker>
       {entries.length > 0 ? (
-        <Group style={groupOnScreen}>
-          {entries.map(({ e }) => (
-            <Row key={e.id} label={nameOf(e.activityId)} value={`${timingText(e.timing)} · ${entryDuration(lib, e)}m`} onPress={() => setEntry(e)} />
-          ))}
-        </Group>
+        <>
+          <Kicker>{DAY_NAMES[day]}</Kicker>
+          <Group style={groupOnScreen}>
+            {entries.map(({ e }) => (
+              <Row key={e.id} label={nameOf(e.activityId)} value={`${timingText(e.timing)} · ${formatMin(entryDuration(lib, e))}`} onPress={() => setEntry(e)} />
+            ))}
+          </Group>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <Btn title={`+ Add to ${DAY[day]}`} onPress={() => setEntry('new')} style={{ flex: 1, backgroundColor: C.s1 }} />
+            <Btn title={`Copy ${DAY_NAMES[day]}`} onPress={() => setCopying('to')} style={{ flex: 1, backgroundColor: C.s1 }} />
+          </View>
+        </>
       ) : (
-        <Text style={s.caption}>Nothing on {DAY_NAMES[day]} yet.</Text>
+        <EmptyState
+          icon={List}
+          title={`Nothing else on ${DAY_NAMES[day]}`}
+          body={`Add the things you do on ${DAY_NAMES[day]}s, or copy another day that looks the same.`}
+          action={{ label: `+ Add to ${DAY_NAMES[day]}`, onPress: () => setEntry('new') }}
+          text={{ label: 'Copy from another day', onPress: () => setCopying('from') }}
+        />
       )}
-      <View style={{ flexDirection: 'row', gap: 8 }}>
-        <Btn title={`+ Add to ${DAY[day]}`} onPress={() => setEntry('new')} style={{ flex: 1, backgroundColor: C.s1 }} />
-        {entries.length > 0 && <Btn title={`Copy ${DAY_NAMES[day]}`} onPress={() => setCopying(true)} style={{ flex: 1, backgroundColor: C.s1 }} />}
-      </View>
       <Group style={groupOnScreen}>
         <Row label="Activity library" value={String(liveActivities(lib).length)} onPress={() => setLibraryOpen(true)} />
       </Group>
 
-      {copying && <CopySheet lib={lib} day={day} save={save} close={() => setCopying(false)} />}
+      {copying === 'to' && <CopySheet lib={lib} day={day} save={save} close={() => setCopying(undefined)} />}
+      {copying === 'from' && (
+        <PickSheet
+          title={`Copy to ${DAY_NAMES[day]} from`}
+          options={DAY_OPTIONS.filter(([d]) => d !== day)}
+          value={day}
+          onCancel={() => setCopying(undefined)}
+          onPick={(from) => {
+            if (from !== day) save(copyDay(lib, from, [day]));
+            setCopying(undefined);
+          }}
+        />
+      )}
       {entry && (
         <EntrySheet
           lib={lib}
@@ -151,7 +164,7 @@ function CopySheet({ lib, day, save, close }: { lib: Library; day: Weekday; save
   );
 }
 
-// F41 TP-4: the Prayers block is one item, then your activities with length and sound [D71].
+// F41 TP-4, F63 TP-9: the Prayers block is one item, then your activities with length and sound [D71].
 function LibraryScreen({ lib, save, close }: { lib: Library; save: Save; close: () => void }) {
   const [activity, setActivity] = useState<Activity | 'new'>();
   return (
@@ -170,11 +183,20 @@ function LibraryScreen({ lib, save, close }: { lib: Library; save: Save; close: 
       </View>
       <PrayersCard lib={lib} save={save} />
       <Kicker>Activities</Kicker>
-      <Group style={groupOnScreen}>
-        {liveActivities(lib).map((a) => (
-          <Row key={a.id} label={a.name} value={`${a.defaultDurationMin}m · ${soundName(a.soundId)}`} onPress={() => setActivity(a)} />
-        ))}
-      </Group>
+      {liveActivities(lib).length ? (
+        <Group style={groupOnScreen}>
+          {liveActivities(lib).map((a) => (
+            <Row key={a.id} label={a.name} value={`${formatMin(a.defaultDurationMin)} · ${soundName(a.soundId)}`} onPress={() => setActivity(a)} />
+          ))}
+        </Group>
+      ) : (
+        <EmptyState
+          icon={Music}
+          title="No activities yet"
+          body="Add things you do often, like Gym or Read. Each gets a length and its own alert sound."
+          action={{ label: '+ New activity', onPress: () => setActivity('new') }}
+        />
+      )}
       {activity && <ActivitySheet lib={lib} activity={activity === 'new' ? undefined : activity} save={save} close={() => setActivity(undefined)} />}
     </ScrollView>
   );
@@ -194,7 +216,7 @@ export function PrayersCard({ lib, save }: { lib: Library; save?: Save }) {
       >
         <View style={{ flex: 1, gap: 2 }}>
           <View style={[s.row, { gap: 6 }]}>
-            <Mosque size={16} color={C.text} />
+            <MasjidIcon size={16} color={C.text} />
             <Text style={[s.headline, { fontSize: 15 }]}>Prayers</Text>
           </View>
           <Text style={s.caption}>5 at their times · {soundName(sound)} · every day</Text>
@@ -280,7 +302,7 @@ function PrayersSheet({ lib, save, close }: { lib: Library; save: Save; close: (
     <Sheet
       title={
         <View style={[s.row, { gap: 6 }]}>
-          <Mosque size={16} color={C.text} />
+          <MasjidIcon size={16} color={C.text} />
           <Text style={[s.headline, { fontSize: 15 }]}>Prayers</Text>
         </View>
       }
@@ -293,7 +315,7 @@ function PrayersSheet({ lib, save, close }: { lib: Library; save: Save; close: (
           <Row
             key={a.id}
             label={a.id === JUMUAH_ID ? `${a.name} (Fri)` : a.name}
-            value={`${a.id === JUMUAH_ID ? 'replaces Dhuhr' : hhmm(times[a.prayer!])} · ${minutes[a.id]}m`}
+            value={`${a.id === JUMUAH_ID ? 'replaces Dhuhr' : hhmm(times[a.prayer!])} · ${formatMin(minutes[a.id])}`}
             onPress={() => setEditing(a)}
           />
         ))}
@@ -435,8 +457,8 @@ function EntrySheet({ lib, day, entry, taken, save, close }: { lib: Library; day
             ))}
           </View>
           <Group>
-            <Row label="Offset" value={offset === 0 ? 'at the prayer' : `${Math.abs(offset)} min ${offset > 0 ? 'after' : 'before'}`} valueColor={C.gold} onPress={() => setEditing('offset')} />
-            <Row label={`Length on ${DAY[day]}`} value={`${length} min${own !== undefined ? ` (default ${own})` : ''}`} onPress={() => setEditing('length')} />
+            <Row label="Offset" value={offset === 0 ? 'at the prayer' : `${formatMin(Math.abs(offset))} ${offset > 0 ? 'after' : 'before'}`} valueColor={C.gold} onPress={() => setEditing('offset')} />
+            <Row label={`Length on ${DAY[day]}`} value={`${formatMin(length)}${own !== undefined ? ` (default ${formatMin(own)})` : ''}`} onPress={() => setEditing('length')} />
           </Group>
           <ErrorText>{error}</ErrorText>
         </>

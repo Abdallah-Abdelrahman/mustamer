@@ -18,6 +18,7 @@ export type Settings = {
   manualCity?: string;
   coordinates: Location;
   defaultSounds: { task: string; highlight: string; reflect: string }; // celebration is fixed to C2 [D47]
+  installedAt?: Date; // end of first run: day one's earlier tasks are not counted [D56]
 };
 
 // Storage port: JSON rows by table and key. SQLite in the app, a Map in tests.
@@ -33,7 +34,7 @@ export type Row = [table: string, key: string, data: string];
 
 export type Repository = ReturnType<typeof createRepository>;
 
-const DATE_FIELDS = new Set(['plannedStart', 'plannedEnd', 'actualStart', 'actualEnd', 'snoozedAt', 'completedAt', 'celebratedAt']);
+const DATE_FIELDS = new Set(['plannedStart', 'plannedEnd', 'actualStart', 'actualEnd', 'snoozedAt', 'stillAt', 'installedAt', 'completedAt', 'celebratedAt']);
 const parse = <T>(json: string): T => JSON.parse(json, (k, v) => (DATE_FIELDS.has(k) && typeof v === 'string' ? new Date(v) : v));
 
 export function createRepository(rows: Rows) {

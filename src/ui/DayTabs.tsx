@@ -1,14 +1,14 @@
-import { ArrowRight, Check, Star } from 'lucide-react-native';
+import { ArrowRight, Check, CircleCheck, Play, Star } from 'lucide-react-native';
 import { useState } from 'react';
 import { Text, TextInput, View } from 'react-native';
 import { systemClock } from '../adapters/systemClock';
 import { correct, drift } from '../core/actions';
-import { addDays, atLocal } from '../core/calendar';
+import { addDays, atLocal, formatMin } from '../core/calendar';
 import { addMoved, syncTemplate, type DayPlan, type PlanItem } from '../core/plan';
 import { SKIP_REASONS, type SkipReason } from '../core/reflect';
 import { repo } from './db';
 import { hhmm } from './fields';
-import { Btn, Chip, ErrorText, Group, Kicker, Row, Sheet, Tag, TimeRow } from './kit';
+import { Btn, Chip, EmptyState, ErrorText, Group, Kicker, Row, Sheet, Tag, TimeRow } from './kit';
 import { C, s } from './theme';
 import { contextOf, range, TimelineRow, type Day } from './Today';
 
@@ -106,25 +106,28 @@ function FixSheet({ day, item, close, onSkipped }: { day: Day; item: PlanItem; c
 }
 
 const LATE_MIN = 5;
-// The tag and colour for one Action row (F9): on time green, late orange, skipped or missed red.
-function status(i: PlanItem): { kind?: 'done' | 'late' | 'skipped' | 'missed' | 'started' | 'partly'; label?: string; sub: string } {
+// F9: one outcome tag per row (on time green, late orange, skipped or missed red); the sub-line says only
+// how the start went [D19]. A started task stays in progress until Done [D50].
+function status(i: PlanItem): { kind: 'done' | 'late' | 'skipped' | 'missed' | 'started' | 'partly'; label: string; sub: string } {
   const late = !!i.actualStart && !!i.plannedStart && +i.actualStart - +i.plannedStart > LATE_MIN * 60_000;
   const d = drift(i);
   if (i.outcome === 'done') return { kind: late ? 'late' : 'done', label: late ? 'Late' : 'Done', sub: d || 'done' };
   if (i.outcome === 'partly') return { kind: 'partly', label: 'Partly', sub: d || 'partly done' };
   if (i.outcome === 'skipped') return { kind: 'skipped', label: 'Skipped', sub: `skipped${i.skipReason ? ` · ${i.skipReason}` : ''}` };
   if (i.outcome === 'missed') return { kind: 'missed', label: 'Missed', sub: 'no tap' };
-  if (i.actualStart) return { kind: 'started', label: 'Started', sub: `in progress${i.plannedEnd ? ` · ends ${hhmm(i.plannedEnd)}` : ''}` };
-  return { sub: i.plannedStart ? `planned ${range(i)}` : 'no time' };
+  return { kind: 'started', label: 'Started', sub: `in progress · ${formatMin(Math.max(0, Math.round((Date.now() - +i.actualStart!) / 60_000)))} so far` };
 }
 const DOT = { done: C.green, late: C.orange, partly: C.orange, skipped: C.red, missed: C.red, started: C.gold };
 
-// F9 TD-3: what really happened, plus Qiyam entries [S36-S39, S84, D60]. Tap a row to fix times.
+// F9 TD-3, F58 TD-11: what really happened, plus Qiyam entries [S36-S39, S84, D60]. Tap a row to fix times.
+// Only what was started or has an outcome; day one's "Before you started" items are not counted [D56].
 export function ActionTab({ day }: { day: Day }) {
   const [fixing, setFixing] = useState<PlanItem>();
   const [skipping, setSkipping] = useState<PlanItem>();
   const { plan, date } = day;
-  const items = plan.items.filter((i) => !i.unscheduled).sort((a, b) => +(a.plannedStart ?? 0) - +(b.plannedStart ?? 0));
+  const items = plan.items
+    .filter((i) => !i.unscheduled && !i.before && (i.actualStart || i.outcome !== 'pending'))
+    .sort((a, b) => +(a.plannedStart ?? 0) - +(b.plannedStart ?? 0));
   const qiyam = repo.qiyam(date, date);
 
   return (
@@ -135,23 +138,27 @@ export function ActionTab({ day }: { day: Day }) {
             <Text style={[s.body, { fontSize: 14 }]}>Qiyam · {q.title}</Text>
             <Tag kind="qiyam" label="Qiyam" />
           </View>
-          <Text style={s.caption}>recorded in Reflect{q.minutes ? ` · ${q.minutes} min` : ''}</Text>
+          <Text style={s.caption}>recorded in Reflect{q.minutes ? ` · ${formatMin(q.minutes)}` : ''}</Text>
         </TimelineRow>
       ))}
       {items.map((i) => {
         const st = status(i);
         return (
-          <TimelineRow key={i.id} time={hhmm(i.actualStart ?? i.plannedStart ?? new Date())} dot={st.kind ? DOT[st.kind] : C.line} onPress={() => setFixing(i)}>
+          <TimelineRow key={i.id} time={hhmm(i.actualStart ?? i.plannedStart ?? new Date())} dot={DOT[st.kind]} onPress={() => setFixing(i)}>
             <View style={s.row}>
               {i.isHighlight && <Star size={14} color={C.text} />}
               <Text style={[s.body, { fontSize: 14 }]}>{i.title}</Text>
-              {st.kind && <Tag kind={st.kind} label={st.label!} />}
+              <Tag kind={st.kind} label={st.label} />
             </View>
             <Text style={s.caption}>{st.sub}</Text>
           </TimelineRow>
         );
       })}
-      {items.length === 0 && qiyam.length === 0 ? <Text style={s.caption}>Nothing recorded yet.</Text> : <Text style={[s.caption, { textAlign: 'center' }]}>Tap a row to fix times</Text>}
+      {items.length === 0 && qiyam.length === 0 ? (
+        <EmptyState icon={Play} title="Nothing recorded yet" body="Tap Start on an alert or on the task in Plan. What really happened, and how far it drifted, shows up here." />
+      ) : (
+        <Text style={[s.caption, { textAlign: 'center' }]}>Tap a row to fix times</Text>
+      )}
       {fixing && (
         <FixSheet
           day={day}
@@ -168,7 +175,7 @@ export function ActionTab({ day }: { day: Day }) {
   );
 }
 
-// F11 TD-5: skipped and missed tasks with reasons, and Tomorrow by choice; moved shows a check [S40-S43, D20, D51].
+// F11 TD-5, F59 TD-12: skipped and missed tasks with reasons, and Tomorrow by choice; moved shows a check [S40-S43, D20, D51].
 export function ReviewTab({ day }: { day: Day }) {
   const { plan, date } = day;
   const tomorrowDate = addDays(date, 1);
@@ -187,7 +194,7 @@ export function ReviewTab({ day }: { day: Day }) {
             </View>
             <Text style={[s.caption, { marginTop: -6 }]}>
               {i.plannedStart ? hhmm(i.plannedStart) : 'no time'}
-              {i.outcome === 'missed' ? ' · no tap' : mins ? ` · ${mins} min` : ''}
+              {i.outcome === 'missed' ? ' · no tap' : mins ? ` · ${formatMin(mins)}` : ''}
               {i.moveCount > 0 ? ` · moved ${i.moveCount}x` : ''}
             </Text>
             {i.outcome !== 'partly' && <Reasons day={day} item={i} />}
@@ -210,7 +217,10 @@ export function ReviewTab({ day }: { day: Day }) {
           </View>
         );
       })}
-      {slipped.length === 0 && <Text style={s.caption}>Nothing skipped or missed.</Text>}
+      {slipped.length === 0 && (
+        // Green check: an empty Review is good news.
+        <EmptyState icon={CircleCheck} color={C.green} title="Nothing slipped today" body="Skipped and missed tasks land here with their reasons, so you can move them to tomorrow." />
+      )}
     </>
   );
 }

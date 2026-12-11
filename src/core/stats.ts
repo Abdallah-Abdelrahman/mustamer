@@ -41,7 +41,7 @@ function tally<T extends { activityId?: string; title: string }>(rows: T[], amou
 export function weeklyStats(s: StatsInput): WeeklyStats {
   const dates = [0, 1, 2, 3, 4, 5, 6].map((n) => addDays(s.weekStart, n)).filter((d) => d <= s.until);
   const plans = s.plans.filter((p) => dates.includes(p.date));
-  const items = plans.flatMap((p) => p.items);
+  const items = plans.flatMap((p) => p.items).filter((i) => !i.before); // not counted [D56]
   const skipped = items.filter((i) => i.outcome === 'skipped' || i.outcome === 'missed');
 
   const skipsByReason: Record<string, number> = {};

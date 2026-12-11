@@ -1,5 +1,5 @@
 import type { QueuedAction } from './actionQueue';
-import { dayCutoff, type PlanDate } from './calendar';
+import { dayCutoff, formatMin, type PlanDate } from './calendar';
 import { newId } from './library';
 import type { DayPlan, PlanItem } from './plan';
 import type { QiyamEntry } from './repository';
@@ -7,10 +7,10 @@ import type { QiyamEntry } from './repository';
 const MAX_SNOOZES = 3;
 const MIN = 60_000;
 
-// Start / Snooze / Skip / Done, from a notification button (via the queue) or the app [D19, D55].
+// Start / Snooze / Skip / Done / Still going, from a notification button (via the queue) or the app [D19, D50, D55].
 // n = snoozes so far, taken from the notification id; the app passes nothing.
 export type TaskEvent =
-  | { kind: 'start' | 'done'; itemId: string; at: Date }
+  | { kind: 'start' | 'done' | 'still'; itemId: string; at: Date }
   | { kind: 'snooze'; itemId: string; at: Date; n?: number }
   | { kind: 'skip'; itemId: string; at: Date; reason?: string; note?: string }; // no reason from a notification [D20]
 
@@ -29,6 +29,8 @@ function apply(i: PlanItem, e: TaskEvent): PlanItem {
       return open(i) ? { ...i, outcome: 'skipped', skipReason: e.reason, skipNote: e.note } : i;
     case 'done':
       return open(i) ? { ...i, outcome: 'done', actualEnd: e.at } : i;
+    case 'still': // the end nudge repeats once, 15 min after the first Still going [D50]
+      return open(i) && i.actualStart && !i.stillAt ? { ...i, stillAt: e.at } : i;
   }
 }
 
@@ -48,40 +50,38 @@ export function drainQueue(plans: DayPlan[], queue: QueuedAction[]): DayPlan[] {
   }, plans);
 }
 
-// Run on every app open: a started task is done at its planned end [D50]; an untapped one is missed at midnight [D51].
+// Untapped by midnight means missed [D51]. A started task has no guessed end: it stays in progress
+// until Done, the end nudge, or Reflect's "Still running" step [D50]. Items from before I started never miss [D56].
 export function settle(plan: DayPlan, now: Date, timeZone: string): DayPlan {
   const midnight = now >= dayCutoff(plan.date, timeZone);
   return {
     ...plan,
-    items: plan.items.map((i) => {
-      if (!open(i)) return i;
-      if (i.actualStart && i.plannedEnd && now >= i.plannedEnd) return { ...i, outcome: 'done', actualEnd: i.actualEnd ?? i.plannedEnd };
-      if (!i.actualStart && midnight) return { ...i, outcome: 'missed' };
-      return i;
-    }),
+    items: plan.items.map((i) => (open(i) && !i.actualStart && !i.before && midnight ? { ...i, outcome: 'missed' } : i)),
   };
 }
 
 // Reflect finished before midnight: tasks still untapped become missed now [D51].
 export const missPending = (plan: DayPlan): DayPlan => ({
   ...plan,
-  items: plan.items.map((i) => (open(i) && !i.actualStart ? { ...i, outcome: 'missed' } : i)),
+  items: plan.items.map((i) => (open(i) && !i.actualStart && !i.before ? { ...i, outcome: 'missed' } : i)),
 });
+
+// Day one: what was planned before I started tracking is shown but not counted, missed or alerted [D56, F57].
+export const markBefore = (plan: DayPlan, since: Date): DayPlan => ({
+  ...plan,
+  items: plan.items.map((i) => (open(i) && !i.actualStart && i.plannedStart && i.plannedStart < since ? { ...i, before: true } : i)),
+});
+
+// Started but never closed: what Reflect's "Still running" step lists [D50, F66].
+export const running = (plan: DayPlan) => plan.items.filter((i) => open(i) && i.actualStart);
 
 const mins = (ms: number) => Math.round(ms / MIN);
 
-// "started 12 min late, ran 20 min over" [D19].
+// One outcome per task; the sub-line says only how the start went: "started 12 min late" [D19, F9].
 export function drift(i: PlanItem): string {
-  const parts: string[] = [];
-  if (i.actualStart && i.plannedStart) {
-    const d = mins(i.actualStart.getTime() - i.plannedStart.getTime());
-    parts.push(d === 0 ? 'started on time' : `started ${Math.abs(d)} min ${d > 0 ? 'late' : 'early'}`);
-  }
-  if (i.actualStart && i.actualEnd && i.plannedStart && i.plannedEnd) {
-    const d = mins(i.actualEnd.getTime() - i.actualStart.getTime() - (i.plannedEnd.getTime() - i.plannedStart.getTime()));
-    if (d !== 0) parts.push(`ran ${Math.abs(d)} min ${d > 0 ? 'over' : 'short'}`);
-  }
-  return parts.join(' · ');
+  if (!i.actualStart || !i.plannedStart) return '';
+  const d = mins(i.actualStart.getTime() - i.plannedStart.getTime());
+  return d === 0 ? 'started on time' : d < 0 ? `started ${formatMin(-d)} early` : `started ${formatMin(d)} ${d <= 5 ? 'after' : 'late'}`;
 }
 
 // Fix times or the outcome by hand in Action [D19].

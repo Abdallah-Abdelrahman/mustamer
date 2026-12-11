@@ -1,7 +1,7 @@
 import { atLocal } from './calendar';
 import { seedLibrary } from './library';
 import type { DayPlan, PlanItem } from './plan';
-import { finishReflect, next, pickTomorrowHighlight, qiyamNothing, rateHighlight, setFocus, setReason, startReflect, toggleMove, type ReflectContext, type ReflectDraft } from './reflect';
+import { finishReflect, next, setEnd, pickTomorrowHighlight, qiyamNothing, rateHighlight, setFocus, setReason, startReflect, toggleMove, type ReflectContext, type ReflectDraft } from './reflect';
 import { createRepository, memoryRows } from './repository';
 
 const tz = 'Africa/Cairo';
@@ -73,4 +73,16 @@ test('a Reflect after midnight counts for the day before and sets up the next da
   ]);
   expect(repo.reviews()).toEqual([fri]);
   expect(counted).toEqual({ badges: 1, refresh: 1 });
+});
+
+test('Reflect lists started tasks that never got a Done, ends prefilled with start + length [D50, F66]', () => {
+  const repo = createRepository(memoryRows());
+  const gym = { ...item('gym', '16:00'), plannedEnd: at(fri, '16:30'), actualStart: at(fri, '16:10') };
+  repo.savePlan({ date: fri, status: 'built', droppedEntryIds: [], items: [gym] });
+  const ctx: ReflectContext = { now: at(fri, '21:30'), timeZone: tz, lib: seedLibrary(), prayersOf: t, weeklyReviewDay: 'thu', firstDay: fri };
+  let d: ReflectDraft = ok(startReflect(repo, ctx));
+  expect([d.step, d.ends.gym]).toEqual(['running', at(fri, '16:40')]);
+  d = ok(next(setEnd(d, 'gym', at(fri, '16:55')), ctx, repo));
+  expect(d.step).toBe('skipped'); // always shown, empty here [F60]
+  expect(d.plan.items.map((i) => [i.outcome, i.actualEnd])).toEqual([['done', at(fri, '16:55')]]);
 });

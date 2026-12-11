@@ -9,6 +9,10 @@ export type PrayerTimes = Record<Prayer, Date>;
 // Template timing: fixed 'HH:MM' or relative to a prayer, e.g. 30 min after Asr [D12].
 export type Timing = string | { prayer: Prayer; offsetMin: number };
 
+// The method follows the country; anything else gets Muslim World League [D18, F2].
+export const methodFor = (country: string | undefined): PrayerMethod =>
+  country === 'Saudi Arabia' ? 'UmmAlQura' : country === 'Qatar' ? 'Qatar' : country === 'Egypt' || country === 'Sudan' ? 'Egyptian' : 'MuslimWorldLeague';
+
 export function prayerTimes(date: PlanDate, location: Location, method: PrayerMethod): PrayerTimes {
   const [y, m, d] = date.split('-').map(Number);
   // adhan reads only the Date's local year/month/day and returns absolute instants.

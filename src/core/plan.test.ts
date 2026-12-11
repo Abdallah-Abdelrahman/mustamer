@@ -23,8 +23,21 @@ describe('nothing is planned between 00:00 and Fajr', () => {
   test('one-off tasks and the Highlight cannot start in the Qiyam slot', () => {
     const ctx: PlanContext = { date, lib: seedLibrary(), prayers, timeZone: tz };
     const plan = syncTemplate(undefined, ctx);
-    expect(addTask(plan, ctx, { title: 'Read', start: t('03:00'), end: t('03:30') })).toMatch(/Qiyam/);
+    expect(addTask(plan, ctx, { title: 'Read', start: t('03:00'), end: t('03:30') }, t('01:00'))).toMatch(/Qiyam/);
     expect(buildPlan(plan, ctx, [], { title: 'Write', start: t('04:00'), end: t('05:00') })).toMatch(/Qiyam/);
-    expect(typeof addTask(plan, ctx, { title: 'Read', start: t('23:30'), end: t('00:30') })).toBe('object');
+    expect(typeof addTask(plan, ctx, { title: 'Read', start: t('23:30'), end: t('00:30') }, t('01:00'))).toBe('object');
+  });
+
+  test('a one-off 15 min after Maghrib follows Maghrib; added after its start, it is not counted [D12, D56]', () => {
+    const ctx: PlanContext = { date, lib: seedLibrary(), prayers, timeZone: tz };
+    const timing = { prayer: 'maghrib' as const, offsetMin: 15 };
+    const plan = addTask(syncTemplate(undefined, ctx), ctx, { title: 'Walk', timing, start: t('17:15'), end: t('17:45') }, t('12:00'));
+    if (typeof plan === 'string') throw new Error(plan);
+    const walk = (p: typeof plan) => p.items.find((i) => i.title === 'Walk')!;
+    expect(walk(plan).before).toBeUndefined();
+    const moved = syncTemplate(plan, { ...ctx, prayers: { ...prayers, maghrib: t('17:10') } });
+    expect([walk(moved).plannedStart, walk(moved).plannedEnd]).toEqual([t('17:25'), t('17:55')]);
+    const late = addTask(plan, ctx, { title: 'Late', start: t('09:00'), end: t('09:30') }, t('12:00'));
+    expect(typeof late !== 'string' && late.items.find((i) => i.title === 'Late')!.before).toBe(true);
   });
 });

@@ -1,18 +1,18 @@
-import { Calendar, Flame, Moon, Snowflake, Star } from 'lucide-react-native';
+import { Calendar, Flame, Moon, Snowflake, Sparkles, Star } from 'lucide-react-native';
 import { useRef, useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, Switch, Text, useWindowDimensions, View, type ScrollViewInstance } from 'react-native';
 import { refresh } from '../adapters/refresh';
 import { systemClock } from '../adapters/systemClock';
 import { applyEvent } from '../core/actions';
 import { highlightStreak, loadHistory, reflectStreak } from '../core/badges';
-import { addDays, atLocal, isFinal, localDate, WEEKDAYS, weekday, weekStart, type PlanDate } from '../core/calendar';
+import { addDays, atLocal, formatMin, isFinal, localDate, WEEKDAYS, weekday, weekStart, type PlanDate } from '../core/calendar';
 import { highlightOf, overlaps, syncTemplate, type DayPlan, type PlanContext, type PlanItem } from '../core/plan';
 import { prayerTimes } from '../core/prayer';
 import type { Mark } from '../core/streaks';
 import { repo } from './db';
 import { ActionTab, ReviewTab } from './DayTabs';
 import { DAY_NAMES, hhmm } from './fields';
-import { Btn, Group, Header, Row, Segmented, Tag, TimeSheet } from './kit';
+import { Btn, EmptyState, Group, Header, Row, Segmented, TAB_INSET, Tag, TimeSheet } from './kit';
 import { HighlightSheet, TaskSheet } from './TaskSheet';
 import { C, R, s } from './theme';
 
@@ -46,7 +46,7 @@ export const range = (i: PlanItem) => `${hhmm(i.plannedStart!)} to ${hhmm(i.plan
 
 // Today [S17-S24, S36-S43, S81, S84]: F7-F15. Streak card, then Plan / Action / Review swipe tabs.
 // Tomorrow (F12) opens from tomorrow's circle in the streak card or the text button under the plan.
-export default function Today({ onSettings, onReflect, onTemplates, version }: { onSettings: () => void; onReflect: () => void; onTemplates: () => void; version: number }) {
+export default function Today({ onSettings, onReflect, onTemplates }: { onSettings: () => void; onReflect: () => void; onTemplates: () => void; version: number }) {
   const [, bump] = useState(0);
   const { width } = useWindowDimensions();
   const pager = useRef<ScrollViewInstance>(null);
@@ -54,6 +54,12 @@ export default function Today({ onSettings, onReflect, onTemplates, version }: {
   const now = new Date();
   const today = localDate(now, systemClock.timeZone); // between midnight and Fajr this is already the new date [D52]
   const [date, setDate] = useState(today);
+  // F9: only a real date change moves Today back to today's date; the segment stays.
+  const [seen, setSeen] = useState(today);
+  if (seen !== today) {
+    setSeen(today);
+    setDate(today);
+  }
   const save = (p: DayPlan | string) => {
     if (typeof p === 'string') return p;
     repo.savePlan(p);
@@ -64,7 +70,7 @@ export default function Today({ onSettings, onReflect, onTemplates, version }: {
   const tomorrow = date > today;
 
   return (
-    <View style={{ flex: 1, backgroundColor: C.bg }} key={version}>
+    <View style={{ flex: 1, backgroundColor: C.bg }}>
       <View style={{ paddingTop: 64, paddingHorizontal: 16, gap: 12 }}>
         <Header kicker={dayTitle(date)} title={tomorrow ? 'Tomorrow' : 'Today'} onSettings={onSettings} />
         {tomorrow ? (
@@ -86,7 +92,7 @@ export default function Today({ onSettings, onReflect, onTemplates, version }: {
         )}
       </View>
       {tomorrow ? (
-        <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 48, gap: 10 }}>
+        <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: TAB_INSET, gap: 10 }}>
           <PlanTab day={day} onTemplates={onTemplates} />
         </ScrollView>
       ) : (
@@ -95,10 +101,11 @@ export default function Today({ onSettings, onReflect, onTemplates, version }: {
           horizontal
           pagingEnabled
           showsHorizontalScrollIndicator={false}
+          contentOffset={{ x: tab * width, y: 0 }}
           onMomentumScrollEnd={(e) => setTab(Math.round(e.nativeEvent.contentOffset.x / width))}
         >
           {PAGES.map((Tab, i) => (
-            <ScrollView key={i} style={{ width }} contentContainerStyle={{ padding: 16, paddingBottom: 48, gap: 10 }} keyboardShouldPersistTaps="handled">
+            <ScrollView key={i} style={{ width }} contentContainerStyle={{ padding: 16, paddingBottom: TAB_INSET, gap: 10 }} keyboardShouldPersistTaps="handled">
               <Tab day={day} onTemplates={onTemplates} onTomorrow={() => setDate(addDays(today, 1))} />
             </ScrollView>
           ))}
@@ -251,7 +258,7 @@ const PAGES: ((p: TabProps) => ReactNode)[] = [(p) => <PlanTab {...p} />, Action
 
 type Editing = { item?: PlanItem; highlight?: boolean } | undefined;
 
-// F7 TD-1, F8 TD-2, F12 TD-6, F13 TD-7, F15 TD-9.
+// F7 TD-1, F8 TD-2, F12 TD-6, F13 TD-7, F15 TD-9, F57 TD-10.
 function PlanTab({ day, onTemplates, onTomorrow }: TabProps) {
   const [editing, setEditing] = useState<Editing>();
   const { plan, date, today } = day;
@@ -267,22 +274,33 @@ function PlanTab({ day, onTemplates, onTomorrow }: TabProps) {
     repo.setRestDay(date, !rest);
     day.save(plan);
   };
-
-  if (!highlight && timed.length === 0 && unscheduled.length === 0 && !rest)
-    return (
-      // F15 TD-9
-      <View style={{ alignItems: 'center', gap: 8, paddingTop: 64 }}>
-        <Calendar size={40} color={C.text} />
-        <Text style={s.headline}>Nothing planned</Text>
-        <Text style={[s.body, { color: C.muted, textAlign: 'center' }]}>Build your weekly routine in Templates,{'\n'}or add a one-off task.</Text>
-        <Btn title="+ Add task" kind="primary" onPress={() => setEditing({})} style={{ alignSelf: 'stretch', marginHorizontal: 48, marginTop: 12 }} />
-        <Btn title="Open Templates" kind="text" onPress={onTemplates} />
-        {editing && <TaskSheet day={day} ctx={ctx} item={editing.item} close={() => setEditing(undefined)} />}
-      </View>
-    );
+  // F15: the Prayers block is always there, so "nothing planned" means nothing besides the prayers [D72].
+  const empty = !highlight && timed.every((i) => isPrayer(ctx, i)) && unscheduled.length === 0 && !rest;
+  const installed = repo.settings()?.installedAt;
+  const dayOne = installed && date === localDate(installed, systemClock.timeZone) && plan.items.some((i) => i.before);
 
   return (
     <>
+      {dayOne && (
+        // F57 TD-10 [D56]
+        <View style={{ borderWidth: 1, borderColor: C.line, borderRadius: R.card, padding: 14, gap: 4 }}>
+          <View style={[s.row, { gap: 6 }]}>
+            <Sparkles size={16} color={C.text} />
+            <Text style={s.section}>Day one starts now</Text>
+          </View>
+          <Text style={[s.body, { color: C.muted }]}>Earlier tasks today are not counted. Tracking starts from {hhmm(installed)}.</Text>
+        </View>
+      )}
+      {empty && (
+        // F15 TD-9
+        <EmptyState
+          icon={Calendar}
+          title="Nothing planned today"
+          body="Your day fills from your weekly routine. Build it in Templates, or add a one-off task now."
+          action={{ label: '+ Add task', onPress: () => setEditing({}) }}
+          text={{ label: 'Open Templates', onPress: onTemplates }}
+        />
+      )}
       {rest && date === today && (
         // F13 TD-7
         <View style={{ borderWidth: 1, borderStyle: 'dashed', borderColor: C.faint, borderRadius: R.card, padding: 16, alignItems: 'center', gap: 6 }}>
@@ -294,7 +312,7 @@ function PlanTab({ day, onTemplates, onTomorrow }: TabProps) {
       )}
       {highlight ? (
         <HighlightCard item={highlight} onPress={() => setEditing({ item: highlight })} />
-      ) : date === today ? (
+      ) : empty ? null : date === today ? (
         // F8: Reflect was skipped last night, so today's Highlight is picked here [S81, D56].
         <View style={{ borderWidth: 1, borderStyle: 'dashed', borderColor: C.gold, borderRadius: R.card, padding: 14, gap: 6 }}>
           <View style={[s.row, { gap: 6 }]}>
@@ -310,20 +328,32 @@ function PlanTab({ day, onTemplates, onTomorrow }: TabProps) {
 
       {timed.map((i, n) => {
         const prayer = isPrayer(ctx, i);
-        const due = date === today && i.outcome === 'pending' && (i.actualStart || i.plannedStart! <= now);
+        const before = i.before && i.outcome === 'pending';
+        const due = date === today && i.outcome === 'pending' && !i.before && (i.actualStart || i.plannedStart! <= now);
         return (
           <View key={i.id} style={{ gap: 10 }}>
             {n === nowAt && <NowLine />}
             <TimelineRow time={hhmm(i.plannedStart!)} prayer={prayer} onPress={() => setEditing({ item: i })}>
               <View style={[s.row, { justifyContent: 'space-between', flexWrap: 'nowrap' }]}>
                 <View style={{ flex: 1, gap: 2 }}>
-                  <Text style={[s.body, { fontSize: 14 }]}>{i.title}</Text>
+                  <View style={s.row}>
+                    <Text style={[s.body, { fontSize: 14 }, before && { color: C.muted }]}>{i.title}</Text>
+                    {before && <Tag kind="started" label="Before you started" />}
+                  </View>
                   <Text style={s.caption}>
-                    {prayer ? 'prayer' : `${Math.round((+i.plannedEnd! - +i.plannedStart!) / 60_000)} min`}
+                    {before
+                      ? `tap ${prayer ? 'I prayed' : 'Done'} to record it`
+                      : i.actualStart && i.outcome === 'pending'
+                        ? `in progress · since ${hhmm(i.actualStart)}` // F7: stays until Done [D50]
+                        : prayer ? 'prayer' : formatMin(Math.round((+i.plannedEnd! - +i.plannedStart!) / 60_000))}
                     {i.moveCount ? ` · moved ${i.moveCount}x` : ''}
                   </Text>
                   {flagged.has(i.id) && <Text style={{ color: C.orange, fontSize: 12 }}>Overlaps another task</Text>}
                 </View>
+                {before && (
+                  // One tap records it without touching streaks or Zero-Skip [D56].
+                  <Btn small title={prayer ? 'I prayed' : 'Done'} onPress={() => day.save(applyEvent(plan, { kind: 'done', itemId: i.id, at: new Date() }))} />
+                )}
                 {due && (
                   <Btn
                     small
@@ -360,7 +390,7 @@ function PlanTab({ day, onTemplates, onTomorrow }: TabProps) {
         </>
       )}
 
-      <Btn title="+ Add task" onPress={() => setEditing({})} style={{ marginTop: 4 }} />
+      {!empty && <Btn title="+ Add task" onPress={() => setEditing({})} style={{ marginTop: 4 }} />}
       {onTomorrow && <Btn kind="text" title="Tomorrow's plan" onPress={onTomorrow} />}
 
       {editing?.highlight && <HighlightSheet day={day} ctx={ctx} close={() => setEditing(undefined)} />}
