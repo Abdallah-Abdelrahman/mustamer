@@ -1,4 +1,4 @@
-import { applyEvent, markBefore, missPending, settle } from './actions';
+import { applyEvent, isDue, markBefore, missPending, settle } from './actions';
 import { atLocal } from './calendar';
 import type { DayPlan, PlanItem } from './plan';
 
@@ -41,6 +41,17 @@ describe('missed at midnight', () => {
     expect([read.outcome, read.actualEnd]).toEqual(['pending', undefined]);
     const done = applyEvent(lateStart, { kind: 'done', itemId: 'read', at: at(date, '10:40') }).items.find((i) => i.id === 'read')!;
     expect([done.outcome, done.actualEnd]).toEqual(['done', at(date, '10:40')]);
+  });
+
+  test('the Highlight is due by the same rule as a task, and Start then Done records its real duration [D24, D50]', () => {
+    const p: DayPlan = { ...plan, items: [{ ...item('write', '09:00', '11:00'), isHighlight: true }] };
+    const write = (x: DayPlan) => x.items[0];
+    expect([at(date, '08:59'), at(date, '09:00')].map((now) => isDue(write(p), date, now))).toEqual([false, true]);
+    const started = applyEvent(p, { kind: 'start', itemId: 'write', at: at(date, '09:05') });
+    expect(isDue(write(started), date, at(date, '12:00'))).toBe(true); // stays due, with Done, past its planned end
+    const done = applyEvent(started, { kind: 'done', itemId: 'write', at: at(date, '09:45') });
+    expect([write(done).outcome, (+write(done).actualEnd! - +write(done).actualStart!) / 60_000]).toEqual(['done', 40]);
+    expect(isDue(write(done), date, at(date, '12:00'))).toBe(false);
   });
 
   test('day one: tasks before I started are never missed, and one tap records them [D56]', () => {

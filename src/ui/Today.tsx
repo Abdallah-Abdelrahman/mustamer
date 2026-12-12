@@ -4,7 +4,7 @@ import { Pressable, ScrollView, Switch, Text, useWindowDimensions, View, type Sc
 import { GestureDetector, useNativeGesture, type PanGesture } from 'react-native-gesture-handler';
 import { refresh } from '../adapters/refresh';
 import { systemClock } from '../adapters/systemClock';
-import { applyEvent } from '../core/actions';
+import { applyEvent, isDue } from '../core/actions';
 import { highlightStreak, loadHistory, reflectStreak } from '../core/badges';
 import { addDays, atLocal, formatMin, isFinal, localDate, WEEKDAYS, weekday, weekStart, type PlanDate } from '../core/calendar';
 import { highlightOf, overlaps, syncTemplate, type DayPlan, type PlanContext, type PlanItem } from '../core/plan';
@@ -245,7 +245,8 @@ const NowLine = () => (
   </View>
 );
 
-export function HighlightCard({ item, onPress }: { item: PlanItem; onPress?: () => void }) {
+// F7: when due, Start then a gold Done that stays until tapped, like the timeline rows [D50]. Reflect passes no onAct.
+export function HighlightCard({ item, onPress, onAct }: { item: PlanItem; onPress?: () => void; onAct?: () => void }) {
   return (
     <Pressable accessibilityRole={onPress ? 'button' : undefined} disabled={!onPress} onPress={onPress} style={[s.card, { borderWidth: 1, borderColor: C.gold, backgroundColor: C.gold_dim, gap: 4 }]}>
       <View style={[s.row, { justifyContent: 'space-between' }]}>
@@ -255,9 +256,15 @@ export function HighlightCard({ item, onPress }: { item: PlanItem; onPress?: () 
         </View>
         {item.plannedStart && <Text style={{ color: C.gold, fontSize: 12 }}>{range(item)}</Text>}
       </View>
-      <View style={s.row}>
-        <Text style={[s.section, { fontSize: 18 }]}>{item.title}</Text>
-        {item.outcome === 'done' && <Tag kind="done" label="Done" />}
+      <View style={[s.row, { justifyContent: 'space-between', flexWrap: 'nowrap' }]}>
+        <View style={{ flex: 1, gap: 2 }}>
+          <View style={s.row}>
+            <Text style={[s.section, { fontSize: 18 }]}>{item.title}</Text>
+            {item.outcome === 'done' && <Tag kind="done" label="Done" />}
+          </View>
+          {onAct && <Text style={s.caption}>{item.actualStart ? `in progress · since ${hhmm(item.actualStart)}` : 'starts now'}</Text>}
+        </View>
+        {onAct && <Btn small kind={item.actualStart ? 'primary' : 'secondary'} title={item.actualStart ? 'Done' : 'Start'} onPress={onAct} />}
       </View>
     </Pressable>
   );
@@ -320,7 +327,11 @@ function PlanTab({ day, onTemplates, onTomorrow }: TabProps) {
         </View>
       )}
       {highlight ? (
-        <HighlightCard item={highlight} onPress={() => setEditing({ item: highlight })} />
+        <HighlightCard
+          item={highlight}
+          onPress={() => setEditing({ item: highlight })}
+          onAct={isDue(highlight, today, now) ? () => day.save(applyEvent(plan, { kind: highlight.actualStart ? 'done' : 'start', itemId: highlight.id, at: new Date() })) : undefined}
+        />
       ) : empty ? null : date === today ? (
         // F8: Reflect was skipped last night, so today's Highlight is picked here [S81, D56].
         <View style={{ borderWidth: 1, borderStyle: 'dashed', borderColor: C.gold, borderRadius: R.card, padding: 14, gap: 6 }}>
@@ -338,7 +349,7 @@ function PlanTab({ day, onTemplates, onTomorrow }: TabProps) {
       {timed.map((i, n) => {
         const prayer = isPrayer(ctx, i);
         const before = i.before && i.outcome === 'pending';
-        const due = date === today && i.outcome === 'pending' && !i.before && (i.actualStart || i.plannedStart! <= now);
+        const due = isDue(i, today, now);
         return (
           <View key={i.id} style={{ gap: 10 }}>
             {n === nowAt && <NowLine />}
