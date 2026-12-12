@@ -242,17 +242,16 @@ const fromMin = (m: number) => `${pad(Math.floor((((m % 1440) + 1440) % 1440) / 
 export const addMin = (t: string, m: number) => fromMin(toMin(t) + m);
 // Minutes from a to b, past midnight when b is not after a.
 export const minutesBetween = (a: string, b: string) => (toMin(b) - toMin(a) + 1440) % 1440 || 1440;
-export const roundUp5 = (t: string) => fromMin(Math.ceil(toMin(t) / 5) * 5);
-// D79: the start wheel opens on the next free slot: `from`, pushed past any taken 'HH:MM' range it lands in.
+// D79: the start wheel opens on the next free minute: `from`, pushed past any taken 'HH:MM' range it lands in.
 export function nextFreeSlot(from: string, taken: [string, string][]) {
-  let t = roundUp5(from);
-  for (const [a, b] of [...taken].sort()) if (a <= t && t < b) t = roundUp5(b);
+  let t = from;
+  for (const [a, b] of [...taken].sort()) if (a <= t && t < b) t = b;
   return t;
 }
 
-// SH-4 (F20): the one time wheel, hours 00 to 23 and minutes in 5-minute steps [D79].
+// SH-4 (F20): the one time wheel, hours 00 to 23 and minutes in 1-minute steps [D79].
 export function TimeSheet({ title, value, onCancel, onDone, action = 'Done', note }: { title: string; value: string; onCancel: () => void; onDone: (v: string) => void; action?: string; note?: string }) {
-  const [v, setV] = useState(() => roundUp5(value));
+  const [v, setV] = useState(value);
   const shown = new Date();
   shown.setHours(+v.slice(0, 2), +v.slice(3, 5), 0, 0);
   return (
@@ -260,7 +259,7 @@ export function TimeSheet({ title, value, onCancel, onDone, action = 'Done', not
       <DateTimePicker
         mode="time"
         display="spinner"
-        minuteInterval={5}
+        minuteInterval={1}
         locale="en_GB"
         themeVariant="dark"
         textColor={C.text}
@@ -337,3 +336,4 @@ export function SlotPicker({ start, length, own, suggest, error, onChange, accen
     </>
   );
 }
+

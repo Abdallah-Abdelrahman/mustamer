@@ -1,4 +1,4 @@
-import { canStartAt, WEEKDAYS, type PlanDate, type Weekday } from './calendar';
+import { canStartAt, weekday, WEEKDAYS, type PlanDate, type Weekday } from './calendar';
 import { resolveTiming, type Prayer, type PrayerTimes, type Timing } from './prayer';
 
 export type Activity = {
@@ -71,6 +71,14 @@ export function foldPrayers(lib: Library): Library {
   return { activities: [...block, ...lib.activities.filter((a) => !a.prayer)], entries };
 }
 
+// A prayer's length from the Prayers block; Jumu'ah's on Fridays [D12, D76].
+export const prayerLength = (lib: Library, date: PlanDate, prayer: Prayer) =>
+  prayersOn(lib, weekday(date)).find((a) => a.prayer === prayer)?.defaultDurationMin ?? 0;
+
+// Where a fixed or around-a-prayer time starts on that date, for a task of `lengthMin` [D12].
+export const startAt = (lib: Library, check: EntryCheck, timing: Timing, lengthMin: number) =>
+  resolveTiming(check.date, timing, check.timeZone, check.prayers, typeof timing === 'object' ? prayerLength(lib, check.date, timing.prayer) : 0, lengthMin);
+
 // Your own activities: the Prayers block is shown as one item of its own [D71].
 export const liveActivities = (lib: Library) => lib.activities.filter((a) => !a.deletedAt && !a.prayer);
 
@@ -112,14 +120,14 @@ export const deleteActivity = (lib: Library, id: string, now: Date): Library => 
 export const saveOneOff = (lib: Library, title: string, durationMin: number, defaultSoundId: string) =>
   addActivity(lib, { name: title, defaultDurationMin: durationMin, soundId: defaultSoundId });
 
-export const entryDuration = (lib: Library, entry: TemplateEntry): number =>
+export const entryDuration = (lib: Library, entry: Pick<TemplateEntry, 'activityId' | 'durationMin'>): number =>
   entry.durationMin ?? lib.activities.find((a) => a.id === entry.activityId)!.defaultDurationMin;
 
 function entryError(lib: Library, e: Omit<TemplateEntry, 'id'>, check: EntryCheck): string | null {
   if (!lib.activities.some((a) => a.id === e.activityId && !a.deletedAt)) return 'Activity not found.';
   if (e.durationMin !== undefined && (!Number.isInteger(e.durationMin) || e.durationMin <= 0))
     return 'Duration must be whole minutes above 0.';
-  const start = resolveTiming(check.date, e.timing, check.timeZone, check.prayers);
+  const start = startAt(lib, check, e.timing, entryDuration(lib, e));
   // Nothing starts between midnight and Fajr, including offsets like "30 min before Fajr" [D58].
   if (!canStartAt(check.date, start, check.timeZone, () => check.prayers.fajr))
     return QIYAM_ERROR;

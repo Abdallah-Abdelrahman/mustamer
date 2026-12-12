@@ -1,31 +1,32 @@
-import { ArrowRight, Check, Play, Star } from 'lucide-react-native';
+import { ArrowRight, Check, Play, Star, TriangleAlert } from 'lucide-react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useState } from 'react';
 import { Text, TextInput, View } from 'react-native';
 import { applyEvent } from '../core/actions';
 import { addDays, formatMin, weekday, type PlanDate } from '../core/calendar';
-import { liveActivities, saveOneOff } from '../core/library';
-import { addMoved, addTask, editTask, removeTask, setHighlight, type DayPlan, type PlanContext, type PlanItem } from '../core/plan';
-import { resolveTiming, type Prayer } from '../core/prayer';
+import { liveActivities, saveOneOff, startAt } from '../core/library';
+import { addMoved, addTask, applySlide, editTask, newItem, removeTask, resolveClash, setHighlight, type Clash, type DayPlan, type PlanContext, type PlanItem, type Slot } from '../core/plan';
+import { aroundText, isBefore, type Prayer } from '../core/prayer';
 import { BUILTIN_SOUNDS } from '../core/sounds';
 import { repo } from './db';
 import { DAY_NAMES, hhmm, PRAYERS } from './fields';
-import { addMin, Btn, Chip, confirm, ErrorText, Group, Kicker, nextFreeSlot, Row, Segmented, Sheet, SlotPicker, toast } from './kit';
+import { addMin, Btn, Chip, confirm, ErrorText, Group, Kicker, nextFreeSlot, Row, Segmented, Sheet, SlotPicker, TimeSheet, toast } from './kit';
 import { C, R, s } from './theme';
-import { planOf, slotOf, type Day } from './Today';
+import { planOf, range, slotOf, type Day } from './Today';
 
 const MIN = 60_000;
 const minutesOf = (i?: PlanItem) => (i?.plannedStart && i.plannedEnd ? Math.round((+i.plannedEnd - +i.plannedStart) / MIN) : undefined);
 
+// D79: the next free minute, rounded up to the next whole minute.
 const nextFree = (plan: DayPlan, date: PlanDate, today: PlanDate, skipId?: string) =>
   nextFreeSlot(
-    date === today ? hhmm(new Date()) : '09:00',
+    date === today ? hhmm(new Date(Math.ceil(Date.now() / MIN) * MIN)) : '09:00',
     plan.items.filter((x) => x.plannedStart && x.id !== skipId).map((x) => [hhmm(x.plannedStart!), hhmm(x.plannedEnd!)]),
   );
 
 const soundName = (id?: string) => [...BUILTIN_SOUNDS, ...repo.sounds()].find((x) => x.id === id)?.name ?? '';
 
-// F16 SH-1 new task, F17 SH-1b edit, F67 SH-1c around a prayer, F24 AL-3 inline error, F22 AL-1 toast, F23 AL-2 confirm.
+// F16 SH-1 new task, F17 SH-1b edit, F67 SH-1c after a prayer, F71 SH-1d before one, F72/F73 overlap check, F24 AL-3 inline error, F22 AL-1 toast, F23 AL-2 confirm.
 // One task in today's or tomorrow's plan; the template is not touched [S21, S22, D25].
 export function TaskSheet({ day, ctx, item, close }: { day: Day; ctx: PlanContext; item?: PlanItem; close: () => void }) {
   const { plan, date, today } = day;
@@ -36,22 +37,29 @@ export function TaskSheet({ day, ctx, item, close }: { day: Day; ctx: PlanContex
   const [start, setStart] = useState(item?.plannedStart ? hhmm(item.plannedStart) : '');
   const [length, setLength] = useState(minutesOf(item) ?? own ?? 30);
   const [error, setError] = useState<{ title?: string; start?: string }>({});
-  // Around a prayer: stored as {prayer, offsetMin} and re-resolved when prayer times change [D12].
+  // Around a prayer: stored as {prayer, offsetMin, before} and re-resolved when prayer times change [D12].
   const [around, setAround] = useState(!!item?.timing);
   const [prayer, setPrayer] = useState<Prayer>(item?.timing?.prayer ?? 'maghrib');
-  const [offset, setOffset] = useState(item?.timing?.offsetMin ?? 0);
+  const [offset, setOffset] = useState(Math.abs(item?.timing?.offsetMin ?? 0));
+  const [before, setBefore] = useState(!!item?.timing && isBefore(item.timing));
   const [offsetOpen, setOffsetOpen] = useState(false);
-  const prayerStart = resolveTiming(date, { prayer, offsetMin: offset }, ctx.timeZone, ctx.prayers);
+  const timing = { prayer, offsetMin: offset, before: before || undefined };
+  const prayerStart = startAt(lib, ctx, timing, length);
   const slot = () =>
     around ? { start: prayerStart, end: new Date(+prayerStart + length * MIN) } : start ? slotOf(date, start, addMin(start, length)) : undefined;
   const done = (err?: string) => (err ? setError({ start: err }) : close());
+  const sl = slot();
+  const candidate = sl && { ...(item ?? newItem(date, ctx.timeZone, { title })), title, plannedStart: sl.start, plannedEnd: sl.end };
+  const clash = candidate && resolveClash(plan, candidate);
 
-  const submit = () => {
+  // `at`: a time picked from the overlap warning, always a fixed time; `slide`: the items Slide moves [D79].
+  const submit = (at?: Slot, slide: PlanItem[] = []) => {
     if (!title.trim()) return setError({ title: 'Name the task.' });
-    const sl = slot();
+    const sl = at ?? slot();
     if (!sl) return setError({ start: 'Set a start time.' });
-    const timing = around ? { prayer, offsetMin: offset } : undefined;
-    done(day.save(item ? editTask(plan, ctx, item.id, { title, slot: sl, timing }) : addTask(plan, ctx, { title, activityId, timing, ...sl }, new Date())));
+    const t = around && !at ? timing : undefined;
+    const base = applySlide(plan, slide);
+    done(day.save(item ? editTask(base, ctx, item.id, { title, slot: sl, timing: t }) : addTask(base, ctx, { title, activityId, timing: t, ...sl }, new Date())));
   };
 
   const moveToTomorrow = (i: PlanItem) => {
@@ -67,7 +75,7 @@ export function TaskSheet({ day, ctx, item, close }: { day: Day; ctx: PlanContex
   };
 
   return (
-    <Sheet title={item ? item.title : 'New task'} onCancel={close} action={{ label: 'Save', onPress: submit }}>
+    <Sheet title={item ? item.title : 'New task'} onCancel={close} action={clash ? undefined : { label: 'Save', onPress: () => submit() }}>
       {(!item || !item.activityId) && (
         <>
           <TextInput
@@ -120,7 +128,7 @@ export function TaskSheet({ day, ctx, item, close }: { day: Day; ctx: PlanContex
         suggest={nextFree(plan, date, today, item?.id)}
         error={error.start}
         day={around ? (date === today ? 'today' : 'tomorrow') : undefined}
-        startRow={around ? <Row label="Starts" value={offsetText(offset)} valueColor={C.gold} onPress={() => setOffsetOpen(true)} /> : undefined}
+        startRow={around ? <Row label={before ? 'Ends' : 'Starts'} value={offsetText(timing)} valueColor={C.gold} onPress={() => setOffsetOpen(true)} /> : undefined}
         onChange={(st, len) => {
           if (!around) setStart(st);
           setLength(len);
@@ -130,10 +138,26 @@ export function TaskSheet({ day, ctx, item, close }: { day: Day; ctx: PlanContex
       {offsetOpen && (
         <OffsetSheet
           value={offset}
+          before={before}
           onCancel={() => setOffsetOpen(false)}
-          onDone={(m) => {
+          onDone={(m, b) => {
             setOffset(m);
+            setBefore(b);
             setOffsetOpen(false);
+          }}
+        />
+      )}
+      {clash && (
+        <ClashNote
+          plan={plan}
+          candidate={candidate}
+          clash={clash}
+          suggest={nextFree(plan, date, today, item?.id)}
+          onSave={submit}
+          onMove={(v) => {
+            setAround(false);
+            setStart(v);
+            setError({});
           }}
         />
       )}
@@ -198,32 +222,83 @@ export function TaskSheet({ day, ctx, item, close }: { day: Day; ctx: PlanContex
   );
 }
 
-const offsetText = (m: number) => (m === 0 ? 'at the prayer' : `${formatMin(Math.abs(m))} ${m > 0 ? 'after' : 'before'}`);
+// F67 "15 min after Maghrib ends", F71 "15 min before the adhan" [D12].
+export const offsetText = (t: { prayer: Prayer; offsetMin: number; before?: boolean }) =>
+  isBefore(t) ? `${t.offsetMin ? formatMin(Math.abs(t.offsetMin)) : 'right'} before the adhan` : aroundText(t);
 
-// F67: minutes before or after the prayer on a wheel (iOS countdown), 5-min steps.
-function OffsetSheet({ value, onCancel, onDone }: { value: number; onCancel: () => void; onDone: (m: number) => void }) {
-  const [mins, setMins] = useState(Math.abs(value));
-  const [after, setAfter] = useState(value >= 0);
+// F67, F71: minutes after the prayer ends or before the adhan, on a wheel (iOS countdown) from 0 in 1-min steps [D79].
+function OffsetSheet({ value, before, onCancel, onDone }: { value: number; before: boolean; onCancel: () => void; onDone: (m: number, before: boolean) => void }) {
+  const [mins, setMins] = useState(value);
+  const [b, setB] = useState(before);
   const shown = new Date();
   shown.setHours(Math.floor(mins / 60), mins % 60, 0, 0);
   return (
-    <Sheet title="Starts" onCancel={onCancel} action={{ label: 'Done', onPress: () => onDone(after ? mins : -mins) }} scroll={false}>
+    <Sheet title={b ? 'Ends' : 'Starts'} onCancel={onCancel} action={{ label: 'Done', onPress: () => onDone(mins, b) }} scroll={false}>
       <DateTimePicker
         mode="countdown"
         display="spinner"
-        minuteInterval={5}
+        minuteInterval={1}
         themeVariant="dark"
         textColor={C.text}
         value={shown}
         onValueChange={(_, d) => setMins(d.getHours() * 60 + d.getMinutes())}
         style={{ backgroundColor: C.s2, borderRadius: R.button }}
       />
-      <Segmented options={['before', 'after'] as const} value={after ? 'after' : 'before'} onChange={(x) => setAfter(x === 'after')} />
+      <Segmented options={['before', 'after'] as const} value={b ? 'before' : 'after'} onChange={(x) => setB(x === 'before')} />
     </Sheet>
   );
 }
 
+// F72, F73: shown under the summary line as soon as the picked time overlaps; its buttons replace Save [D79].
+// A task: Slide (when it can), Pick another time, Keep both. A prayer is fixed: after it ends, before the adhan, or pick.
+export function ClashNote({ plan, candidate, clash, suggest, onSave, onMove }: { plan: DayPlan; candidate: PlanItem; clash: Clash; suggest: string; onSave: (at?: Slot, slide?: PlanItem[]) => void; onMove: (start: string) => void }) {
+  const [picking, setPicking] = useState(false);
+  const w = clash.with;
+  const length = +candidate.plannedEnd! - +candidate.plannedStart!;
+  const span = (sl: Slot) => `${hhmm(sl.start)} to ${hhmm(sl.end)}`;
+  // A prayer option that lands on another item only moves the start there, so that warning shows next.
+  const place = (sl: Slot) => (resolveClash(plan, { ...candidate, plannedStart: sl.start, plannedEnd: sl.end }) ? onMove(hhmm(sl.start)) : onSave(sl));
+  const pick = { label: 'Pick another time', onPress: () => setPicking(true) };
+  const after = { start: w.plannedEnd!, end: new Date(+w.plannedEnd! + length) };
+  const before = { start: new Date(+w.plannedStart! - length), end: w.plannedStart! };
+  const mine = clash.slide?.find((i) => i.id === candidate.id);
+  const slide = clash.slide && {
+    label: `Slide ${clash.slide[0].title} to ${hhmm(clash.slide[0].plannedStart!)}`,
+    onPress: () => onSave(mine && { start: mine.plannedStart!, end: mine.plannedEnd! }, clash.slide!.filter((i) => i !== mine)),
+  };
+  const actions = clash.prayer
+    ? [{ label: `After ${w.title}, ${span(after)}`, onPress: () => place(after) }, { label: `Before the adhan, ${span(before)}`, onPress: () => place(before) }, pick]
+    : [...(slide ? [slide] : []), pick, { label: 'Keep both', onPress: () => onSave() }];
+  const kinds = actions.length === 3 ? (['primary', 'secondary', 'text'] as const) : (['secondary', 'text'] as const);
+  return (
+    <View style={{ gap: 8 }}>
+      <View style={{ flexDirection: 'row', gap: 8, borderWidth: 1, borderColor: C.orange, backgroundColor: '#3a2410', borderRadius: R.button, padding: 12 }}>
+        <TriangleAlert size={18} color={C.orange} />
+        <Text style={{ flex: 1, color: C.orange, fontSize: 15 }}>
+          Overlaps <Text style={{ fontWeight: '700' }}>{w.title}</Text> {range(w)}
+          {clash.prayer ? '. Prayers stay where they are.' : ''}
+        </Text>
+      </View>
+      {actions.map((a, n) => (
+        <Btn key={a.label} title={a.label} kind={kinds[n]} onPress={a.onPress} />
+      ))}
+      {picking && (
+        <TimeSheet
+          title="Start time"
+          value={suggest}
+          onCancel={() => setPicking(false)}
+          onDone={(v) => {
+            setPicking(false);
+            onMove(v);
+          }}
+        />
+      )}
+    </View>
+  );
+}
+
 // F21 SH-5: pick a planned task or type one, then a time slot. Today's fallback when Reflect was skipped [S81, D56].
+// F72, F73: the overlap check before Set [D79].
 export function HighlightSheet({ day, ctx, close }: { day: Day; ctx: PlanContext; close: () => void }) {
   const { plan, date, today } = day;
   const [pickId, setPickId] = useState<string>();
@@ -232,11 +307,16 @@ export function HighlightSheet({ day, ctx, close }: { day: Day; ctx: PlanContext
   const [length, setLength] = useState(60);
   const [error, setError] = useState('');
 
-  const submit = () => {
+  const picked = plan.items.find((i) => i.id === pickId);
+  const slot = start ? slotOf(date, start, addMin(start, length)) : undefined;
+  const candidate = slot && { ...(picked ?? newItem(date, ctx.timeZone, { title })), plannedStart: slot.start, plannedEnd: slot.end };
+  const clash = candidate && resolveClash(plan, candidate);
+
+  const submit = (at?: Slot, slide: PlanItem[] = []) => {
     if (!pickId && !title.trim()) return setError('Pick a task or type one.');
-    if (!start) return setError('Set a start time.');
-    const sl = slotOf(date, start, addMin(start, length));
-    const err = day.save(setHighlight(plan, ctx, pickId ? { itemId: pickId, ...sl } : { title, ...sl }));
+    const sl = at ?? slot;
+    if (!sl) return setError('Set a start time.');
+    const err = day.save(setHighlight(applySlide(plan, slide), ctx, pickId ? { itemId: pickId, ...sl } : { title, ...sl }));
     if (err) setError(err);
     else close();
   };
@@ -250,7 +330,7 @@ export function HighlightSheet({ day, ctx, close }: { day: Day; ctx: PlanContext
         </View>
       }
       onCancel={close}
-      action={{ label: 'Set', onPress: submit }}
+      action={clash ? undefined : { label: 'Set', onPress: () => submit() }}
     >
       {plan.items.length > 0 && (
         <>
@@ -290,7 +370,7 @@ export function HighlightSheet({ day, ctx, close }: { day: Day; ctx: PlanContext
       <SlotPicker
         start={start}
         length={length}
-        own={minutesOf(plan.items.find((i) => i.id === pickId))}
+        own={minutesOf(picked)}
         suggest={nextFree(plan, date, today, pickId)}
         error={error}
         onChange={(st, len) => {
@@ -299,6 +379,19 @@ export function HighlightSheet({ day, ctx, close }: { day: Day; ctx: PlanContext
           setError('');
         }}
       />
+      {clash && (
+        <ClashNote
+          plan={plan}
+          candidate={candidate}
+          clash={clash}
+          suggest={nextFree(plan, date, today, pickId)}
+          onSave={submit}
+          onMove={(v) => {
+            setStart(v);
+            setError('');
+          }}
+        />
+      )}
     </Sheet>
   );
 }

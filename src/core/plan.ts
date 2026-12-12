@@ -1,6 +1,6 @@
-import { canStartAt, weekday, type PlanDate } from './calendar';
-import { blockEntries, entryDuration, newId, QIYAM_ERROR, type Library } from './library';
-import { resolveTiming, type Prayer, type PrayerTimes } from './prayer';
+import { addDays, atLocal, canStartAt, weekday, type PlanDate } from './calendar';
+import { blockEntries, entryDuration, newId, QIYAM_ERROR, startAt, type Library } from './library';
+import { type AroundPrayer, type PrayerTimes } from './prayer';
 
 export type Outcome = 'pending' | 'done' | 'partly' | 'skipped' | 'missed';
 
@@ -27,7 +27,7 @@ export type PlanItem = {
   skipNote?: string;
   before?: boolean; // planned before I started tracking, or added after its start: not counted [D56]
   stillAt?: Date; // "Still going" on the end nudge [D50]
-  timing?: { prayer: Prayer; offsetMin: number }; // a one-off "around a prayer": follows the prayer time [D12]
+  timing?: AroundPrayer; // a one-off "around a prayer": follows the prayer time [D12]
 };
 
 // Projected plans follow the template; a plan is built when Reflect finishes or its day starts [D25].
@@ -46,7 +46,7 @@ export type HighlightPick = ({ itemId: string } | { title: string; activityId?: 
 
 const MIN = 60_000;
 
-const newItem = (date: PlanDate, tz: string, fields: Partial<PlanItem> & Pick<PlanItem, 'title'>): PlanItem => ({
+export const newItem = (date: PlanDate, tz: string, fields: Partial<PlanItem> & Pick<PlanItem, 'title'>): PlanItem => ({
   id: newId(),
   planDate: date,
   tz,
@@ -65,9 +65,10 @@ const startsInDay = (ctx: PlanContext, start: Date) =>
   canStartAt(ctx.date, start, ctx.timeZone, () => ctx.prayers.fajr);
 
 // A one-off around a prayer keeps its length and moves with the prayer, like a template entry [D12].
-function around(ctx: PlanContext, timing: { prayer: Prayer; offsetMin: number }, i: PlanItem) {
-  const start = resolveTiming(ctx.date, timing, ctx.timeZone, ctx.prayers);
-  return { plannedStart: start, plannedEnd: new Date(start.getTime() + (i.plannedEnd!.getTime() - i.plannedStart!.getTime())) };
+function around(ctx: PlanContext, timing: AroundPrayer, i: PlanItem) {
+  const length = (i.plannedEnd!.getTime() - i.plannedStart!.getTime()) / MIN;
+  const start = startAt(ctx.lib, ctx, timing, length);
+  return { plannedStart: start, plannedEnd: new Date(start.getTime() + length * MIN) };
 }
 
 // (Re)apply the weekday template. Template items I haven't touched follow the template;
@@ -89,7 +90,9 @@ export function syncTemplate(existing: DayPlan | undefined, ctx: PlanContext): D
     .flatMap((e) => {
       const id = `${ctx.date}:${e.id}`;
       if (keptIds.has(id)) return [];
-      const start = resolveTiming(ctx.date, e.timing, ctx.timeZone, ctx.prayers);
+      // The block's own prayers sit at the adhan; everything else around a prayer keeps clear of it [D12].
+      const prayer = ctx.lib.activities.find((a) => a.id === e.activityId)?.prayer;
+      const start = prayer ? ctx.prayers[prayer] : startAt(ctx.lib, ctx, e.timing, entryDuration(ctx.lib, e));
       // shortcut: an entry that drifted into the Qiyam slot (Fajr moves with the season) is left out silently,
       // upgrade to a visible notice if Abdallah misses it.
       if (!startsInDay(ctx, start)) return [];
@@ -161,6 +164,52 @@ export function overlaps(plan: DayPlan): Set<string> {
       if (a !== b && a.plannedStart! < b.plannedEnd! && b.plannedStart! < a.plannedEnd!) flagged.add(a.id);
   return flagged;
 }
+
+// D79 (F72, F73): the first item the candidate's picked time overlaps, a prayer first. Against a task, Slide
+// moves the later-starting one to the earlier one's end, then anything that hits, in order, lengths kept,
+// hopping prayers and items that never move (started, done or skipped). No slide past midnight or when the
+// clash is with one of those. Prayers never move. `slide` lists the moved items, the first mover first.
+export type Clash = { with: PlanItem; prayer: boolean; slide?: PlanItem[] };
+const isPrayerItem = (i: PlanItem) => !!i.activityId?.startsWith('prayer-');
+const stays = (i: PlanItem) => isPrayerItem(i) || i.outcome !== 'pending' || !!i.actualStart;
+
+export function resolveClash(plan: DayPlan, candidate: PlanItem): Clash | undefined {
+  const hit = (a: PlanItem, b: PlanItem) => a.plannedStart! < b.plannedEnd! && b.plannedStart! < a.plannedEnd!;
+  const others = plan.items.filter((i) => i.id !== candidate.id && i.plannedStart && i.plannedEnd && !i.unscheduled);
+  const hits = others.filter((i) => hit(candidate, i)).sort((a, b) => +a.plannedStart! - +b.plannedStart!);
+  const first = hits.find(isPrayerItem) ?? hits[0];
+  if (!first) return undefined;
+  const noSlide = { with: first, prayer: isPrayerItem(first) };
+  if (stays(first)) return noSlide;
+  // The candidate keeps its time on a tie: it is the one just picked.
+  const [anchor, mover] = first.plannedStart! < candidate.plannedStart! ? [first, candidate] : [candidate, first];
+  if (stays(mover)) return noSlide;
+  const placed = [anchor];
+  const slide: PlanItem[] = [];
+  const midnight = atLocal(addDays(plan.date, 1), '00:00', candidate.tz);
+  for (let m: PlanItem | undefined = mover; m; ) {
+    const length = +m.plannedEnd! - +m.plannedStart!;
+    let start = Math.max(...placed.filter((p) => hit(p, m!)).map((p) => +p.plannedEnd!));
+    for (let block; (block = [...others, ...placed].find((o) => o.id !== m!.id && (stays(o) || placed.includes(o)) && +o.plannedStart! < start + length && start < +o.plannedEnd!)); )
+      start = +block.plannedEnd!;
+    const moved = { ...m, plannedStart: new Date(start), plannedEnd: new Date(start + length) };
+    if (moved.plannedEnd > midnight) return noSlide;
+    placed.push(moved);
+    slide.push(moved);
+    const done = new Set(placed.map((p) => p.id));
+    m = [candidate, ...others].filter((o) => !done.has(o.id) && !stays(o) && placed.some((p) => hit(p, o))).sort((a, b) => +a.plannedStart! - +b.plannedStart!)[0];
+  }
+  return { ...noSlide, slide };
+}
+
+// Slid items keep their new time: a hand edit, no longer following a prayer [D79].
+export const applySlide = (plan: DayPlan, slide: PlanItem[]): DayPlan => ({
+  ...plan,
+  items: plan.items.map((i) => {
+    const s = slide.find((x) => x.id === i.id);
+    return s ? { ...i, plannedStart: s.plannedStart, plannedEnd: s.plannedEnd, editedByHand: true, timing: undefined } : i;
+  }),
+});
 
 // One-off changes to today's or tomorrow's plan; the template is not touched [D25, D58].
 // A task added after its start has passed is not counted, like day one's earlier tasks [D56].

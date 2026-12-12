@@ -4,7 +4,7 @@ import { Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-nativ
 import { refresh } from '../adapters/refresh';
 import { importSound, previewSound } from '../adapters/sounds';
 import { systemClock } from '../adapters/systemClock';
-import { addDays, formatMin, localDate, weekday, WEEKDAYS, type Weekday } from '../core/calendar';
+import { addDays, atLocal, formatMin, localDate, weekday, WEEKDAYS, type Weekday } from '../core/calendar';
 import {
   addActivity,
   addEntry,
@@ -14,6 +14,7 @@ import {
   JUMUAH_ID,
   liveActivities,
   removeEntry,
+  startAt,
   updateActivity,
   updateEntry,
   usedOn,
@@ -22,13 +23,15 @@ import {
   type Library,
   type TemplateEntry,
 } from '../core/library';
-import { prayerTimes, resolveTiming, type Prayer, type Timing } from '../core/prayer';
+import { newItem, resolveClash, syncTemplate, type PlanItem, type Slot } from '../core/plan';
+import { aroundText, isBefore, prayerTimes, type Prayer, type Timing } from '../core/prayer';
 import type { Sound } from '../core/repository';
 import { BUILTIN_SOUNDS, IMPORT_NOTE } from '../core/sounds';
 import { repo } from './db';
 import { DAY_NAMES, DAY_OPTIONS, groupOnScreen, hhmm, PickSheet, PRAYERS } from './fields';
 import { Btn, Chip, confirm, EmptyState, ErrorText, Group, Header, Kicker, nextFreeSlot, Row, Segmented, Sheet, SlotPicker, TAB_INSET } from './kit';
 import { C, s } from './theme';
+import { ClashNote, offsetText } from './TaskSheet';
 
 const DAY: Record<Weekday, string> = { sat: 'Sat', sun: 'Sun', mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri' };
 const SHORT = WEEKDAYS.map((d) => DAY[d]);
@@ -43,11 +46,8 @@ function checkFor(day: Weekday): EntryCheck {
   return { date, timeZone: systemClock.timeZone, prayers: prayerTimes(date, st.coordinates, st.prayerMethod) };
 }
 
-const timingText = (t: Timing) => {
-  if (typeof t === 'string') return t;
-  const name = PRAYERS.find(([p]) => p === t.prayer)?.[1] ?? t.prayer;
-  return t.offsetMin === 0 ? name : `${name} ${t.offsetMin > 0 ? '+' : '-'}${Math.abs(t.offsetMin)}`;
-};
+// F37: "06:00", "30 min after Asr ends", "ends 15 min before Maghrib" [D12].
+const timingText = (t: Timing) => (typeof t === 'string' ? t : aroundText(t));
 
 type Save = (r: Library | string) => string | undefined;
 
@@ -69,7 +69,7 @@ export default function Templates({ onMenu }: { onMenu: () => void }) {
   const check = checkFor(day);
   const entries = lib.entries
     .filter((e) => e.weekday === day)
-    .map((e) => ({ e, at: resolveTiming(check.date, e.timing, check.timeZone, check.prayers) }))
+    .map((e) => ({ e, at: startAt(lib, check, e.timing, entryDuration(lib, e)) }))
     .sort((a, b) => +a.at - +b.at);
   const nameOf = (id: string) => lib.activities.find((a) => a.id === id)?.name ?? '?';
 
@@ -406,7 +406,8 @@ function ActivitySheet({ lib, activity, save, close }: { lib: Library; activity?
 }
 
 // F39 TP-3, F40 TP-3b: an activity, then a fixed time (the D79 picker) or minutes before/after a prayer,
-// with an optional length for this weekday only [S11-S14, D11, D12, D45].
+// with an optional length for this weekday only [S11-S14, D11, D12, D45]. F72, F73: a fixed time is checked
+// against that weekday's entries and prayers before Save [D79].
 function EntrySheet({ lib, day, entry, taken, save, close }: { lib: Library; day: Weekday; entry?: TemplateEntry; taken: [string, string][]; save: Save; close: () => void }) {
   const t = entry?.timing;
   const [activityId, setActivityId] = useState(entry?.activityId);
@@ -414,24 +415,38 @@ function EntrySheet({ lib, day, entry, taken, save, close }: { lib: Library; day
   const [prayerMode, setPrayerMode] = useState(typeof t === 'object');
   const [prayer, setPrayer] = useState<Prayer>(typeof t === 'object' ? t.prayer : 'fajr');
   const [fixed, setFixed] = useState(typeof t === 'string' ? t : '');
-  const [offset, setOffset] = useState(typeof t === 'object' ? t.offsetMin : 0);
+  const [offset, setOffset] = useState(typeof t === 'object' ? Math.abs(t.offsetMin) : 0);
+  const [before, setBefore] = useState(typeof t === 'object' && isBefore(t));
   const [duration, setDuration] = useState(entry?.durationMin);
   const [editing, setEditing] = useState<'offset' | 'length'>();
   const [error, setError] = useState('');
   const length = duration ?? own ?? 30;
+  const check = checkFor(day);
+  const week = syncTemplate(undefined, { ...check, lib });
+  const at = fixed && !prayerMode ? atLocal(check.date, fixed, check.timeZone) : undefined;
+  const candidate = at && {
+    ...newItem(check.date, check.timeZone, { title: lib.activities.find((a) => a.id === activityId)?.name ?? 'This', ...(entry && { id: `${check.date}:${entry.id}` }) }),
+    plannedStart: at,
+    plannedEnd: new Date(+at + length * 60_000),
+  };
+  const clash = candidate && resolveClash(week, candidate);
 
-  const submit = () => {
+  // `sl`: a time picked from the overlap warning; `slide`: entries Slide moves to a fixed time, lengths kept [D79].
+  const submit = (sl?: Slot, slide: PlanItem[] = []) => {
     if (!activityId) return setError('Pick an activity.');
     if (!prayerMode && !fixed) return setError('Set a start time.');
-    const timing: Timing = prayerMode ? { prayer, offsetMin: offset } : fixed;
+    const timing: Timing = prayerMode ? { prayer, offsetMin: offset, before: before || undefined } : sl ? hhmm(sl.start) : fixed;
     const fields = { weekday: day, activityId, timing, durationMin: duration && duration !== own ? duration : undefined };
-    const err = save(entry ? updateEntry(lib, entry.id, fields, checkFor(day)) : addEntry(lib, fields, checkFor(day)));
+    let next: Library | string = lib;
+    for (const m of slide) if (typeof next !== 'string') next = updateEntry(next, m.entryId!, { timing: hhmm(m.plannedStart!) }, check);
+    if (typeof next === 'string') return setError(next);
+    const err = save(entry ? updateEntry(next, entry.id, fields, check) : addEntry(next, fields, check));
     if (err) setError(err);
     else close();
   };
 
   return (
-    <Sheet title={`${entry ? 'Edit' : 'Add to'} ${DAY_NAMES[day]}`} onCancel={close} action={{ label: 'Save', onPress: submit }}>
+    <Sheet title={`${entry ? 'Edit' : 'Add to'} ${DAY_NAMES[day]}`} onCancel={close} action={clash ? undefined : { label: 'Save', onPress: () => submit() }}>
       <Kicker>Activity</Kicker>
       <View style={s.row}>
         {liveActivities(lib).map((a) => (
@@ -457,7 +472,7 @@ function EntrySheet({ lib, day, entry, taken, save, close }: { lib: Library; day
             ))}
           </View>
           <Group>
-            <Row label="Offset" value={offset === 0 ? 'at the prayer' : `${formatMin(Math.abs(offset))} ${offset > 0 ? 'after' : 'before'}`} valueColor={C.gold} onPress={() => setEditing('offset')} />
+            <Row label={before ? 'Ends' : 'Starts'} value={offsetText({ prayer, offsetMin: offset, before })} valueColor={C.gold} onPress={() => setEditing('offset')} />
             <Row label={`Length on ${DAY[day]}`} value={`${formatMin(length)}${own !== undefined ? ` (default ${formatMin(own)})` : ''}`} onPress={() => setEditing('length')} />
           </Group>
           <ErrorText>{error}</ErrorText>
@@ -476,6 +491,19 @@ function EntrySheet({ lib, day, entry, taken, save, close }: { lib: Library; day
           }}
         />
       )}
+      {clash && (
+        <ClashNote
+          plan={week}
+          candidate={candidate}
+          clash={clash}
+          suggest={nextFreeSlot('06:00', taken)}
+          onSave={submit}
+          onMove={(v) => {
+            setFixed(v);
+            setError('');
+          }}
+        />
+      )}
       {entry && (
         <Btn
           kind="destructive"
@@ -488,12 +516,13 @@ function EntrySheet({ lib, day, entry, taken, save, close }: { lib: Library; day
       )}
       {editing === 'offset' && (
         <MinutesSheet
-          title="Offset"
-          value={String(Math.abs(offset))}
-          after={offset >= 0}
+          title={before ? 'Ends' : 'Starts'}
+          value={String(offset)}
+          after={!before}
           onCancel={() => setEditing(undefined)}
           onDone={(m, after) => {
-            setOffset(after ? m : -m);
+            setOffset(m);
+            setBefore(!after);
             setEditing(undefined);
           }}
         />
