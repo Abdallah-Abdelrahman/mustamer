@@ -1,5 +1,5 @@
 import { ArrowRight, Check, CircleCheck, Play, Star } from 'lucide-react-native';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Text, TextInput, View } from 'react-native';
 import { systemClock } from '../adapters/systemClock';
 import { correct, drift } from '../core/actions';
@@ -107,12 +107,14 @@ function FixSheet({ day, item, close, onSkipped }: { day: Day; item: PlanItem; c
 
 const LATE_MIN = 5;
 // F9: one outcome tag per row (on time green, late orange, skipped or missed red); the sub-line says only
-// how the start went [D19]. A started task stays in progress until Done [D50].
+// how the start went [D19], then the real time spent, Done minus Start, never set against the plan [D50, D78].
+// A started task stays in progress until Done. F68's past day shows the same lines.
 function status(i: PlanItem): { kind: 'done' | 'late' | 'skipped' | 'missed' | 'started' | 'partly'; label: string; sub: string } {
   const late = !!i.actualStart && !!i.plannedStart && +i.actualStart - +i.plannedStart > LATE_MIN * 60_000;
+  const took = i.actualStart && i.actualEnd ? ` · took ${formatMin(Math.max(0, Math.round((+i.actualEnd - +i.actualStart) / 60_000)))}` : '';
   const d = drift(i);
-  if (i.outcome === 'done') return { kind: late ? 'late' : 'done', label: late ? 'Late' : 'Done', sub: d || 'done' };
-  if (i.outcome === 'partly') return { kind: 'partly', label: 'Partly', sub: d || 'partly done' };
+  if (i.outcome === 'done') return { kind: late ? 'late' : 'done', label: late ? 'Late' : 'Done', sub: (d || 'done') + took };
+  if (i.outcome === 'partly') return { kind: 'partly', label: 'Partly', sub: (d || 'partly done') + took };
   if (i.outcome === 'skipped') return { kind: 'skipped', label: 'Skipped', sub: `skipped${i.skipReason ? ` · ${i.skipReason}` : ''}` };
   if (i.outcome === 'missed') return { kind: 'missed', label: 'Missed', sub: 'no tap' };
   return { kind: 'started', label: 'Started', sub: `in progress · ${formatMin(Math.max(0, Math.round((Date.now() - +i.actualStart!) / 60_000)))} so far` };
@@ -125,6 +127,11 @@ const DOT = { done: C.green, late: C.orange, partly: C.orange, skipped: C.red, m
 export function ActionTab({ day, readOnly }: { day: Day; readOnly?: boolean }) {
   const [fixing, setFixing] = useState<PlanItem>();
   const [skipping, setSkipping] = useState<PlanItem>();
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setTick((n) => n + 1), 60_000); // "so far" moves each minute while the tab is open
+    return () => clearInterval(t);
+  }, []);
   const { plan, date } = day;
   const items = plan.items
     .filter((i) => !i.unscheduled && !i.before && (i.actualStart || i.outcome !== 'pending'))

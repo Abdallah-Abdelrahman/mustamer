@@ -72,6 +72,11 @@ export const markBefore = (plan: DayPlan, since: Date): DayPlan => ({
   items: plan.items.map((i) => (open(i) && !i.actualStart && i.plannedStart && i.plannedStart < since ? { ...i, before: true } : i)),
 });
 
+// Due: today's pending item whose planned start has arrived, or already started. Task rows and the Highlight
+// card use the same rule, so the Highlight gets Start, then Done until tapped [D24, D50].
+export const isDue = (i: PlanItem, today: PlanDate, now: Date) =>
+  i.planDate === today && i.outcome === 'pending' && !i.before && (!!i.actualStart || (!!i.plannedStart && i.plannedStart <= now));
+
 // Started but never closed: what Reflect's "Still running" step lists [D50, F66].
 export const running = (plan: DayPlan) => plan.items.filter((i) => open(i) && i.actualStart);
 // Its end is never guessed silently, only prefilled for me to confirm: start + planned length.
