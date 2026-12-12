@@ -3,6 +3,7 @@ import { addDays, atLocal, dayCutoff, formatMin, weekday, type FajrOf, type Plan
 import { reviewCounts } from './reflect';
 import { ADHAN_SOUND, type Library } from './library';
 import type { DayPlan, PlanItem } from './plan';
+import { aroundText } from './prayer';
 
 export type NotificationKind = 'headsup' | 'start' | 'nudge' | 'snooze' | 'end' | 'reflect' | 'review' | 'warning';
 
@@ -87,11 +88,9 @@ function taskAlerts(item: PlanItem, input: PlannerInput): WantedNotification[] {
   const hm = (d: Date) => fmt(d, input.timeZone);
   const range = `${hm(start)} to ${hm(item.plannedEnd ?? start)}`;
   const name = item.isHighlight ? 'Highlight' : item.title;
-  const timing = input.lib.entries.find((e) => e.id === item.entryId)?.timing;
-  const around =
-    typeof timing === 'object' && timing.offsetMin !== 0
-      ? ` · ${Math.abs(timing.offsetMin)} min ${timing.offsetMin > 0 ? 'after' : 'before'} ${timing.prayer[0].toUpperCase()}${timing.prayer.slice(1)}`
-      : '';
+  const timing = input.lib.entries.find((e) => e.id === item.entryId)?.timing ?? item.timing;
+  // "15 min after Maghrib ends", "ends 15 min before Maghrib" [D12].
+  const around = typeof timing === 'object' ? ` · ${aroundText(timing)}` : '';
   const now = prayer ? `${own === ADHAN_SOUND ? 'Adhan' : 'Prayer'} · ${hm(start)}` : item.isHighlight ? `${item.title} · until ${hm(item.plannedEnd ?? start)}` : range;
   const nudge = `Still on for ${item.title}?`;
 
