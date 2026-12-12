@@ -1,4 +1,4 @@
-import { Moon, X } from 'lucide-react-native';
+import { ChevronLeft, Moon, X } from 'lucide-react-native';
 import { useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import app from '../../app.json';
@@ -18,8 +18,9 @@ import { C, s } from './theme';
 const fmt = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '');
 
 // F45-F47 ST-1 to ST-3: only the D43 items, grouped rows [S69]. Every change is saved right away.
-// onRestored: the whole database was replaced, so the app reloads everything (F48 toast).
-export default function Settings({ onClose, onRestored }: { onClose: () => void; onRestored: () => void }) {
+// F45: pushed from the menu; Back returns to the open menu [D36]. onRestored: the whole database was
+// replaced, so the app reloads everything (F48 toast).
+export default function Settings({ onBack, onRestored }: { onBack: () => void; onRestored: () => void }) {
   const [st, setSt] = useState(() => repo.settings()!);
   const [rest, setRest] = useState(() => repo.restDays());
   const [open, setOpen] = useState<'location' | 'method' | 'rest'>();
@@ -48,11 +49,12 @@ export default function Settings({ onClose, onRestored }: { onClose: () => void;
 
   return (
     <ScrollView style={{ backgroundColor: C.bg }} contentContainerStyle={s.screen} keyboardShouldPersistTaps="handled">
-      <View style={[s.row, { justifyContent: 'space-between' }]}>
-        <Text style={s.title}>Settings</Text>
-        <Pressable accessibilityRole="button" onPress={onClose}>
-          <Text style={{ color: C.gold, fontSize: 17, fontWeight: '700' }}>Done</Text>
+      <View>
+        <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={onBack} style={[s.row, { gap: 2 }]}>
+          <ChevronLeft size={14} color={C.muted} />
+          <Kicker>Back</Kicker>
         </Pressable>
+        <Text style={s.title}>Settings</Text>
       </View>
 
       <Kicker>Reflect</Kicker>
