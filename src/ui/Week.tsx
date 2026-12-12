@@ -287,6 +287,7 @@ export default function Week({ onMenu }: { onMenu: () => void; version: number }
 }
 
 // F69 BG-1: the jar grid on its own screen, opened from the drawer [D33]. Tap a jar for F36.
+// F69 BG-1: pushed from the menu; Back returns to the open menu [D36].
 export function Badges({ onBack }: { onBack: () => void }) {
   const [detail, setDetail] = useState<BadgeStatus>();
   const statuses = badgeStatuses();

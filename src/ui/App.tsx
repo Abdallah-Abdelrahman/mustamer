@@ -48,17 +48,20 @@ function staleRunning() {
 }
 const earnedCount = () => badgeStatuses().filter((b) => b.earned).length;
 const SPRING = { duration: 350, dampingRatio: 1, overshootClamping: true, reduceMotion: ReduceMotion.System }; // no bounce
+// F74: the iOS push, about 300 ms with no bounce; Reduce Motion shows and hides the screen without the slide.
+const PUSH = { ...SPRING, duration: 300 };
 
 // First run until settings exist [S1-S8].
 export default function App() {
   const [ready, setReady] = useState(() => !!repo.settings());
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [generation, setGeneration] = useState(0);
   const [version, setVersion] = useState(0);
   const [reflectOpen, setReflectOpen] = useState(false);
   const [celebrations, setCelebrations] = useState<BadgeAward[]>([]);
   const [stale, setStale] = useState(false);
-  const [badgesOpen, setBadgesOpen] = useState(false);
+  // F74 DR-2 [D36]: Badges and Settings push in from the right over the open menu and peek, one motion.
+  // Back or the left-edge swipe slides it out to the right; the menu underneath stays open.
+  const [pushed, setPushed] = useState<'badges' | 'settings'>();
   // F70 DR-1 push drawer [D36]: the whole app (tabs included) slides right and peeks; the menu sits underneath.
   // The slide is a Reanimated shared value driven by gesture handler pans on the UI thread, so it follows the
   // finger 1:1. Reduce Motion (ReduceMotion.System) makes the spring jump without the slide.
@@ -85,7 +88,7 @@ export default function App() {
   // Only inside the 24 px left edge, and only once it moves right; vertical scrolls and the Today pager
   // elsewhere aren't stolen (the pager waits for this gesture to fail, see Today).
   const edge = usePanGesture({
-    enabled: !drawer,
+    enabled: !drawer && !pushed,
     hitSlop: { left: 0, width: 24 },
     activeOffsetX: 10,
     failOffsetX: -10,
@@ -125,6 +128,33 @@ export default function App() {
   const clipStyle = useAnimatedStyle(() => ({ borderRadius: x.value > 0 ? 32 : 0 }));
   // The peek greys out with the slide: black at 0 closed, 50% open.
   const greyStyle = useAnimatedStyle(() => ({ opacity: (0.5 * x.value) / max }));
+  const px = useSharedValue(width);
+  const push = (screen: 'badges' | 'settings') => {
+    px.value = width;
+    setPushed(screen);
+    px.value = withSpring(0, PUSH);
+  };
+  const pop = () => {
+    'worklet';
+    px.value = withSpring(width, PUSH, (finished) => finished && scheduleOnRN(setPushed, undefined));
+  };
+  // The iOS back swipe: from the pushed screen's left edge, follows the finger, same release rule as the drawer.
+  const back = usePanGesture({
+    enabled: !!pushed,
+    hitSlop: { left: 0, width: 24 },
+    activeOffsetX: 10,
+    failOffsetY: [-15, 15],
+    onUpdate: (e) => {
+      'worklet';
+      px.value = Math.max(0, e.translationX);
+    },
+    onDeactivate: (e) => {
+      'worklet';
+      if (Math.abs(e.velocityX) > 300 ? e.velocityX > 0 : px.value > 0.4 * width) pop();
+      else px.value = withSpring(0, PUSH);
+    },
+  });
+  const pushStyle = useAnimatedStyle(() => ({ transform: [{ translateX: px.value }] }));
   // A weekly review still waiting is offered on open [D35].
   const [tab, setTab] = useState<Tab>(() => (pendingReview() ? 'Week' : 'Today'));
   // The notification refresh on every open [spec module 4]; it also applies the queued taps.
@@ -185,18 +215,12 @@ export default function App() {
             icon={Medal}
             label="Badges"
             value={String(earned)}
-            onPress={() => {
-              springTo(false);
-              setBadgesOpen(true);
-            }}
+            onPress={() => push('badges')}
           />
           <Row
             icon={SlidersVertical}
             label="Settings"
-            onPress={() => {
-              springTo(false);
-              setSettingsOpen(true);
-            }}
+            onPress={() => push('settings')}
           />
         </Group>
       </View>
@@ -244,6 +268,26 @@ export default function App() {
           </Animated.View>
         </Animated.View>
       </GestureDetector>
+      {pushed && (
+        <GestureDetector gesture={back}>
+          <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: C.bg, shadowColor: '#000', shadowOffset: { width: -4, height: 0 }, shadowOpacity: 0.4, shadowRadius: 12 }, pushStyle]}>
+            {pushed === 'badges' ? (
+              <Badges onBack={pop} />
+            ) : (
+              <Settings
+                onBack={pop}
+                onRestored={() => {
+                  setPushed(undefined); // push() resets the slide before the next open
+                  setGeneration((g) => g + 1);
+                  setReady(!!repo.settings());
+                  sync();
+                  toast('Backup restored · alerts rescheduled');
+                }}
+              />
+            )}
+          </Animated.View>
+        </GestureDetector>
+      )}
       {stale && !reflectOpen && (
         <StillRunningSheet
           close={() => {
@@ -252,9 +296,6 @@ export default function App() {
           }}
         />
       )}
-      <Modal visible={badgesOpen} animationType="slide" onRequestClose={() => setBadgesOpen(false)}>
-        <Badges onBack={() => setBadgesOpen(false)} />
-      </Modal>
       <Modal visible={reflectOpen} animationType="slide" onRequestClose={() => setReflectOpen(false)}>
         <Reflect
           onClose={() => {
@@ -274,18 +315,6 @@ export default function App() {
             }}
           />
         )}
-      </Modal>
-      <Modal visible={settingsOpen} animationType="slide" onRequestClose={() => setSettingsOpen(false)}>
-        <Settings
-          onClose={() => setSettingsOpen(false)}
-          onRestored={() => {
-            setSettingsOpen(false);
-            setGeneration((g) => g + 1);
-            setReady(!!repo.settings());
-            sync();
-            toast('Backup restored · alerts rescheduled');
-          }}
-        />
       </Modal>
     </GestureHandlerRootView>
   );
