@@ -1,6 +1,7 @@
 import { Calendar, Flame, Moon, Snowflake, Sparkles, Star } from 'lucide-react-native';
 import { useRef, useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, Switch, Text, useWindowDimensions, View, type ScrollViewInstance } from 'react-native';
+import { GestureDetector, useNativeGesture, type PanGesture } from 'react-native-gesture-handler';
 import { refresh } from '../adapters/refresh';
 import { systemClock } from '../adapters/systemClock';
 import { applyEvent } from '../core/actions';
@@ -46,11 +47,14 @@ export const range = (i: PlanItem) => `${hhmm(i.plannedStart!)} to ${hhmm(i.plan
 
 // Today [S17-S24, S36-S43, S81, S84]: F7-F15. Streak card, then Plan / Action / Review swipe tabs.
 // Tomorrow (F12) opens from tomorrow's circle in the streak card or the text button under the plan.
-export default function Today({ onMenu, onReflect, onTemplates }: { onMenu: () => void; onReflect: () => void; onTemplates: () => void; version: number }) {
+// F70: `edge` is the drawer's edge pan; the pager waits for it to fail, so inside the 24 px edge a swipe right
+// opens the drawer and everywhere else the pager swipes between Plan, Action and Review [D36].
+export default function Today({ edge, onMenu, onReflect, onTemplates }: { edge: PanGesture; onMenu: () => void; onReflect: () => void; onTemplates: () => void; version: number }) {
   const [, bump] = useState(0);
   const { width } = useWindowDimensions();
   const pager = useRef<ScrollViewInstance>(null);
   const [tab, setTab] = useState(0);
+  const pagerGesture = useNativeGesture({ requireToFail: edge });
   const now = new Date();
   const today = localDate(now, systemClock.timeZone); // between midnight and Fajr this is already the new date [D52]
   const [date, setDate] = useState(today);
@@ -96,20 +100,25 @@ export default function Today({ onMenu, onReflect, onTemplates }: { onMenu: () =
           <PlanTab day={day} onTemplates={onTemplates} />
         </ScrollView>
       ) : (
-        <ScrollView
-          ref={pager}
-          horizontal
-          pagingEnabled
-          showsHorizontalScrollIndicator={false}
-          contentOffset={{ x: tab * width, y: 0 }}
-          onMomentumScrollEnd={(e) => setTab(Math.round(e.nativeEvent.contentOffset.x / width))}
-        >
-          {PAGES.map((Tab, i) => (
-            <ScrollView key={i} style={{ width }} contentContainerStyle={{ padding: 16, paddingBottom: TAB_INSET, gap: 10 }} keyboardShouldPersistTaps="handled">
-              <Tab day={day} onTemplates={onTemplates} onTomorrow={() => setDate(addDays(today, 1))} />
-            </ScrollView>
-          ))}
-        </ScrollView>
+        // F9: the pager position has one writer per change. A `contentOffset` prop changed on every tab switch
+        // (Fabric applies it on each change) fought the animated scrollTo, and the scroll end wrote the old
+        // tab back, so tapping Action did nothing. It is only restored on mount (back from Tomorrow).
+        <GestureDetector gesture={pagerGesture}>
+          <ScrollView
+            ref={pager}
+            horizontal
+            pagingEnabled
+            showsHorizontalScrollIndicator={false}
+            onLayout={() => pager.current?.scrollTo({ x: tab * width, animated: false })}
+            onMomentumScrollEnd={(e) => setTab(Math.round(e.nativeEvent.contentOffset.x / width))}
+          >
+            {PAGES.map((Tab, i) => (
+              <ScrollView key={i} style={{ width }} contentContainerStyle={{ padding: 16, paddingBottom: TAB_INSET, gap: 10 }} keyboardShouldPersistTaps="handled">
+                <Tab day={day} onTemplates={onTemplates} onTomorrow={() => setDate(addDays(today, 1))} />
+              </ScrollView>
+            ))}
+          </ScrollView>
+        </GestureDetector>
       )}
     </View>
   );

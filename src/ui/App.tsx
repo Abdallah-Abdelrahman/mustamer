@@ -2,7 +2,10 @@ import * as Notifications from 'expo-notifications';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
 import { LayoutGrid, List, Medal, SlidersVertical, Sun } from 'lucide-react-native';
-import { AccessibilityInfo, Animated, AppState, Image, Modal, PanResponder, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { AppState, Image, Modal, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { GestureDetector, GestureHandlerRootView, useCompetingGestures, usePanGesture, useTapGesture } from 'react-native-gesture-handler';
+import Animated, { ReduceMotion, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 import app from '../../app.json';
 import { followGps } from '../adapters/location';
 import { refresh } from '../adapters/refresh';
@@ -44,6 +47,7 @@ function staleRunning() {
   return runningBefore(repo, date).length > 0;
 }
 const earnedCount = () => badgeStatuses().filter((b) => b.earned).length;
+const SPRING = { duration: 350, dampingRatio: 1, overshootClamping: true, reduceMotion: ReduceMotion.System }; // no bounce
 
 // First run until settings exist [S1-S8].
 export default function App() {
@@ -56,37 +60,71 @@ export default function App() {
   const [stale, setStale] = useState(false);
   const [badgesOpen, setBadgesOpen] = useState(false);
   // F70 DR-1 push drawer [D36]: the whole app (tabs included) slides right and peeks; the menu sits underneath.
+  // The slide is a Reanimated shared value driven by gesture handler pans on the UI thread, so it follows the
+  // finger 1:1. Reduce Motion (ReduceMotion.System) makes the spring jump without the slide.
   const { width } = useWindowDimensions();
+  const max = width * 0.75;
   const [drawer, setDrawer] = useState(false);
   const [earned, setEarned] = useState(0);
-  const [still, setStill] = useState(false);
-  const [slide] = useState(() => new Animated.Value(0));
-  const openDrawer = () => {
-    setEarned(earnedCount());
-    setDrawer(true);
+  const x = useSharedValue(0);
+  const setOpen = (open: boolean) => {
+    if (open) setEarned(earnedCount());
+    setDrawer(open);
   };
-  // A swipe right from the left edge opens it; any touch on the peek (tap or swipe left) closes it.
-  const [edge] = useState(() =>
-    PanResponder.create({
-      onMoveShouldSetPanResponderCapture: (_, g) => g.x0 < 24 && g.dx > 12 && Math.abs(g.dx) > 2 * Math.abs(g.dy),
-      onPanResponderRelease: (_, g) => {
-        if (g.dx < 40) return;
-        setEarned(earnedCount());
-        setDrawer(true);
-      },
-    }),
-  );
-  const [peek] = useState(() => PanResponder.create({ onStartShouldSetPanResponder: () => true, onPanResponderRelease: () => setDrawer(false) }));
-  useEffect(() => {
-    AccessibilityInfo.isReduceMotionEnabled().then(setStill);
-    const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', setStill);
-    return () => sub.remove();
-  }, []);
-  useEffect(() => {
-    // Reduce Motion: open and close without the slide.
-    if (still) slide.setValue(drawer ? 1 : 0);
-    else Animated.timing(slide, { toValue: drawer ? 1 : 0, duration: 250, useNativeDriver: true }).start();
-  }, [drawer, still, slide]);
+  const springTo = (open: boolean) => {
+    x.value = withSpring(open ? max : 0, SPRING);
+    setOpen(open);
+  };
+  // On release: a flick faster than 0.3 px/ms decides, otherwise open past 40% of the way.
+  const release = (velocityX: number) => {
+    'worklet';
+    const open = Math.abs(velocityX) > 300 ? velocityX > 0 : x.value > 0.4 * max;
+    x.value = withSpring(open ? max : 0, SPRING);
+    scheduleOnRN(setOpen, open);
+  };
+  // Only inside the 24 px left edge, and only once it moves right; vertical scrolls and the Today pager
+  // elsewhere aren't stolen (the pager waits for this gesture to fail, see Today).
+  const edge = usePanGesture({
+    enabled: !drawer,
+    hitSlop: { left: 0, width: 24 },
+    activeOffsetX: 10,
+    failOffsetX: -10,
+    failOffsetY: [-15, 15],
+    onUpdate: (e) => {
+      'worklet';
+      x.value = Math.min(max, Math.max(0, e.translationX));
+    },
+    onDeactivate: (e) => {
+      'worklet';
+      release(e.velocityX);
+    },
+  });
+  // The peek: drag it left to close (same tracking and release), or tap it.
+  const peekPan = usePanGesture({
+    enabled: drawer,
+    activeOffsetX: [-10, 10],
+    onUpdate: (e) => {
+      'worklet';
+      x.value = Math.min(max, Math.max(0, max + e.translationX));
+    },
+    onDeactivate: (e) => {
+      'worklet';
+      release(e.velocityX);
+    },
+  });
+  const peekTap = useTapGesture({
+    enabled: drawer,
+    onActivate: () => {
+      'worklet';
+      x.value = withSpring(0, SPRING);
+      scheduleOnRN(setOpen, false);
+    },
+  });
+  const peek = useCompetingGestures(peekPan, peekTap);
+  const appStyle = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));
+  const clipStyle = useAnimatedStyle(() => ({ borderRadius: x.value > 0 ? 32 : 0 }));
+  // The peek greys out with the slide: black at 0 closed, 50% open.
+  const greyStyle = useAnimatedStyle(() => ({ opacity: (0.5 * x.value) / max }));
   // A weekly review still waiting is offered on open [D35].
   const [tab, setTab] = useState<Tab>(() => (pendingReview() ? 'Week' : 'Today'));
   // The notification refresh on every open [spec module 4]; it also applies the queued taps.
@@ -131,7 +169,7 @@ export default function App() {
       />
     );
   return (
-    <View style={{ flex: 1, backgroundColor: '#0a0b0e' }}>
+    <GestureHandlerRootView style={{ flex: 1, backgroundColor: '#0a0b0e' }}>
       <StatusBar style="light" />
       {/* F70: the menu, one level underneath at about 75% */}
       <View style={{ position: 'absolute', top: 0, bottom: 0, left: 0, width: width * 0.75, paddingTop: 72, paddingHorizontal: 20, gap: 24 }}>
@@ -148,7 +186,7 @@ export default function App() {
             label="Badges"
             value={String(earned)}
             onPress={() => {
-              setDrawer(false);
+              springTo(false);
               setBadgesOpen(true);
             }}
           />
@@ -156,29 +194,21 @@ export default function App() {
             icon={SlidersVertical}
             label="Settings"
             onPress={() => {
-              setDrawer(false);
+              springTo(false);
               setSettingsOpen(true);
             }}
           />
         </Group>
       </View>
-      <Animated.View
-        {...edge.panHandlers}
-        style={{
-          flex: 1,
-          shadowColor: '#000',
-          shadowOpacity: 0.5,
-          shadowRadius: 24,
-          transform: [{ translateX: slide.interpolate({ inputRange: [0, 1], outputRange: [0, width * 0.75] }) }],
-        }}
-      >
-        <View style={{ flex: 1, backgroundColor: C.bg, overflow: 'hidden', borderRadius: drawer ? 32 : 0 }}>
+      <GestureDetector gesture={edge}>
+        <Animated.View style={[{ flex: 1, shadowColor: '#000', shadowOpacity: 0.5, shadowRadius: 24 }, appStyle]}>
+          <Animated.View style={[{ flex: 1, backgroundColor: C.bg, overflow: 'hidden' }, clipStyle]}>
           <View style={{ flex: 1, backgroundColor: C.bg }}>
-            {tab === 'Today' && <Today key={generation} onMenu={openDrawer} onReflect={() => setReflectOpen(true)} onTemplates={() => setTab('Templates')} version={version} />}
+            {tab === 'Today' && <Today key={generation} edge={edge} onMenu={() => springTo(true)} onReflect={() => setReflectOpen(true)} onTemplates={() => setTab('Templates')} version={version} />}
         {/* F9: a refresh re-renders the tabs (version prop) instead of remounting them, so the Today segment,
             day and any open sheet survive switching apps. Only a restore (generation) remounts. */}
-            {tab === 'Week' && <Week key={generation} onMenu={openDrawer} version={version} />}
-            {tab === 'Templates' && <Templates key={generation} onMenu={openDrawer} />}
+            {tab === 'Week' && <Week key={generation} onMenu={() => springTo(true)} version={version} />}
+            {tab === 'Templates' && <Templates key={generation} onMenu={() => springTo(true)} />}
           </View>
           <ToastHost />
           <View style={{ flexDirection: 'row', backgroundColor: C.bg, borderTopWidth: 1, borderTopColor: C.s2, paddingBottom: 28 }}>
@@ -202,18 +232,18 @@ export default function App() {
               );
             })}
           </View>
-          {drawer && (
-            <View
-              {...peek.panHandlers}
-              accessible
+          <GestureDetector gesture={peek}>
+            <Animated.View
+              accessible={drawer}
               accessibilityRole="button"
               accessibilityLabel="Close menu"
-              onAccessibilityTap={() => setDrawer(false)}
-              style={StyleSheet.absoluteFill}
+              onAccessibilityTap={() => springTo(false)}
+              style={[StyleSheet.absoluteFill, { backgroundColor: '#000', pointerEvents: drawer ? 'auto' : 'none' }, greyStyle]}
             />
-          )}
-        </View>
-      </Animated.View>
+          </GestureDetector>
+          </Animated.View>
+        </Animated.View>
+      </GestureDetector>
       {stale && !reflectOpen && (
         <StillRunningSheet
           close={() => {
@@ -257,6 +287,6 @@ export default function App() {
           }}
         />
       </Modal>
-    </View>
+    </GestureHandlerRootView>
   );
 }
