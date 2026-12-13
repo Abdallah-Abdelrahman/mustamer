@@ -122,6 +122,7 @@ function status(i: PlanItem): { kind: 'done' | 'late' | 'skipped' | 'missed' | '
 const DOT = { done: C.green, late: C.orange, partly: C.orange, skipped: C.red, missed: C.red, started: C.gold };
 
 // F9 TD-3, F58 TD-11: what really happened, plus Qiyam entries [S36-S39, S84, D60]. Tap a row to fix times.
+// F75: once the date's Reflect is saved, rows no longer open the fix-times sheet [D21].
 // Only what was started or has an outcome; day one's "Before you started" items are not counted [D56].
 // readOnly: F68's "What happened" for a past day; no fixes, Qiyam is shown in its Reflect card instead.
 export function ActionTab({ day, readOnly }: { day: Day; readOnly?: boolean }) {
@@ -137,6 +138,7 @@ export function ActionTab({ day, readOnly }: { day: Day; readOnly?: boolean }) {
     .filter((i) => !i.unscheduled && !i.before && (i.actualStart || i.outcome !== 'pending'))
     .sort((a, b) => +(a.plannedStart ?? 0) - +(b.plannedStart ?? 0));
   const qiyam = readOnly ? [] : repo.qiyam(date, date);
+  const locked = readOnly || !!contextOf(date).final;
 
   return (
     <>
@@ -152,7 +154,7 @@ export function ActionTab({ day, readOnly }: { day: Day; readOnly?: boolean }) {
       {items.map((i) => {
         const st = status(i);
         return (
-          <TimelineRow key={i.id} time={hhmm(i.actualStart ?? i.plannedStart ?? new Date())} dot={DOT[st.kind]} onPress={readOnly ? undefined : () => setFixing(i)}>
+          <TimelineRow key={i.id} time={hhmm(i.actualStart ?? i.plannedStart ?? new Date())} dot={DOT[st.kind]} onPress={locked ? undefined : () => setFixing(i)}>
             <View style={s.row}>
               {i.isHighlight && <Star size={14} color={C.text} />}
               <Text style={[s.body, { fontSize: 14 }]}>{i.title}</Text>
@@ -165,7 +167,7 @@ export function ActionTab({ day, readOnly }: { day: Day; readOnly?: boolean }) {
       {items.length === 0 && qiyam.length === 0 ? (
         <EmptyState icon={Play} title="Nothing recorded yet" body="Tap Start on an alert or on the task in Plan. What really happened, and how far it drifted, shows up here." />
       ) : (
-        !readOnly && <Text style={[s.caption, { textAlign: 'center' }]}>Tap a row to fix times</Text>
+        !locked && <Text style={[s.caption, { textAlign: 'center' }]}>Tap a row to fix times</Text>
       )}
       {fixing && (
         <FixSheet

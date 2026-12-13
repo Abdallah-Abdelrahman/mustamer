@@ -8,6 +8,15 @@ const t = (hhmm: string) => atLocal(date, hhmm, tz);
 const prayers = { fajr: t('05:00'), sunrise: t('06:30'), dhuhr: t('11:50'), asr: t('14:40'), maghrib: t('17:00'), isha: t('18:20') };
 
 describe('nothing is planned between 00:00 and Fajr', () => {
+  test('a day is closed once its Reflect is saved: nothing new is added to it [D21, F75]', () => {
+    const ctx: PlanContext = { date, lib: seedLibrary(), prayers, timeZone: tz };
+    const plan = syncTemplate(undefined, ctx);
+    const walk = { title: 'Walk', start: t('20:00'), end: t('20:30') };
+    expect(typeof addTask(plan, ctx, walk, t('19:00'))).toBe('object');
+    expect(addTask(plan, { ...ctx, final: true }, walk, t('19:00'))).toMatch(/closed/);
+    expect(buildPlan(plan, { ...ctx, final: true }, [], walk)).toMatch(/closed/);
+  });
+
   test('a template entry that drifted before Fajr is left out of the plan', () => {
     // 05:30 was after Fajr in summer; in this date's plan Fajr is 05:40.
     const read = { id: 'read', name: 'Read', defaultDurationMin: 20, soundId: 's1', seeded: false };
