@@ -1,4 +1,4 @@
-import { applyEvent, isDue, markBefore, missPending, settle } from './actions';
+import { applyEvent, dueState, isDue, markBefore, missPending, settle } from './actions';
 import { atLocal } from './calendar';
 import type { DayPlan, PlanItem } from './plan';
 
@@ -52,6 +52,12 @@ describe('missed at midnight', () => {
     const done = applyEvent(started, { kind: 'done', itemId: 'write', at: at(date, '09:45') });
     expect([write(done).outcome, (+write(done).actualEnd! - +write(done).actualStart!) / 60_000]).toEqual(['done', 40]);
     expect(isDue(write(done), date, at(date, '12:00'))).toBe(false);
+  });
+
+  test('the timeline dot: due and not started, then started, and a future task is neither [D50, F7]', () => {
+    const p: DayPlan = { ...plan, items: [item('write', '09:00', '11:00')] };
+    const started = applyEvent(p, { kind: 'start', itemId: 'write', at: at(date, '09:05') });
+    expect([dueState(p.items[0], date, at(date, '08:59')), dueState(p.items[0], date, at(date, '09:00')), dueState(started.items[0], date, at(date, '09:10'))]).toEqual([undefined, 'due', 'started']);
   });
 
   test('day one: tasks before I started are never missed, and one tap records them [D56]', () => {

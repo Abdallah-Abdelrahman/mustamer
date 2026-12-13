@@ -4,7 +4,7 @@ import { Pressable, ScrollView, Switch, Text, useWindowDimensions, View, type Sc
 import { GestureDetector, useNativeGesture, type PanGesture } from 'react-native-gesture-handler';
 import { refresh } from '../adapters/refresh';
 import { systemClock } from '../adapters/systemClock';
-import { applyEvent, isDue } from '../core/actions';
+import { applyEvent, dueState } from '../core/actions';
 import { highlightStreak, loadHistory, reflectStreak } from '../core/badges';
 import { addDays, atLocal, formatMin, isFinal, localDate, WEEKDAYS, weekday, weekStart, type PlanDate } from '../core/calendar';
 import { highlightOf, overlaps, syncTemplate, type DayPlan, type PlanContext, type PlanItem } from '../core/plan';
@@ -277,6 +277,9 @@ const PAGES: ((p: TabProps) => ReactNode)[] = [(p) => <PlanTab {...p} />, Action
 
 type Editing = { item?: PlanItem; highlight?: boolean } | undefined;
 
+// F7: the timeline dot follows the same state as the Start/Done pill; prayers too, "Before you started" rows don't [D50].
+const DUE_DOT = { due: C.orange, started: C.gold };
+
 // F7 TD-1, F8 TD-2, F12 TD-6, F13 TD-7, F15 TD-9, F57 TD-10, F75 TD-13.
 // F75: after that date's Reflect the plan is read-only: no adding, no edit sheets, no Start pills [D21].
 function PlanTab({ day, onTemplates, onTomorrow }: TabProps) {
@@ -337,7 +340,7 @@ function PlanTab({ day, onTemplates, onTomorrow }: TabProps) {
         <HighlightCard
           item={highlight}
           onPress={edit(highlight)}
-          onAct={!closed && isDue(highlight, today, now) ? () => day.save(applyEvent(plan, { kind: highlight.actualStart ? 'done' : 'start', itemId: highlight.id, at: new Date() })) : undefined}
+          onAct={!closed && dueState(highlight, today, now) ? () => day.save(applyEvent(plan, { kind: highlight.actualStart ? 'done' : 'start', itemId: highlight.id, at: new Date() })) : undefined}
         />
       ) : empty || closed ? null : date === today ? (
         // F8: Reflect was skipped last night, so today's Highlight is picked here [S81, D56].
@@ -356,11 +359,12 @@ function PlanTab({ day, onTemplates, onTomorrow }: TabProps) {
       {timed.map((i, n) => {
         const prayer = isPrayer(ctx, i);
         const before = i.before && i.outcome === 'pending';
-        const due = !closed && isDue(i, today, now);
+        const state = closed ? undefined : dueState(i, today, now);
+        const due = !!state;
         return (
           <View key={i.id} style={{ gap: 10 }}>
             {n === nowAt && <NowLine />}
-            <TimelineRow time={hhmm(i.plannedStart!)} prayer={prayer} onPress={edit(i)}>
+            <TimelineRow time={hhmm(i.plannedStart!)} prayer={prayer} dot={state && DUE_DOT[state]} onPress={edit(i)}>
               <View style={[s.row, { justifyContent: 'space-between', flexWrap: 'nowrap' }]}>
                 <View style={{ flex: 1, gap: 2 }}>
                   <View style={s.row}>
