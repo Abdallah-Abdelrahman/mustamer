@@ -77,6 +77,10 @@ export const markBefore = (plan: DayPlan, since: Date): DayPlan => ({
 export const isDue = (i: PlanItem, today: PlanDate, now: Date) =>
   i.planDate === today && i.outcome === 'pending' && !i.before && (!!i.actualStart || (!!i.plannedStart && i.plannedStart <= now));
 
+// F7 timeline dot and pill [D50]: due and not started (Start, orange dot), started (Done, gold dot), or neither.
+export const dueState = (i: PlanItem, today: PlanDate, now: Date): 'due' | 'started' | undefined =>
+  isDue(i, today, now) ? (i.actualStart ? 'started' : 'due') : undefined;
+
 // Started but never closed: what Reflect's "Still running" step lists [D50, F66].
 export const running = (plan: DayPlan) => plan.items.filter((i) => open(i) && i.actualStart);
 // Its end is never guessed silently, only prefilled for me to confirm: start + planned length.
