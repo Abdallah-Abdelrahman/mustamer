@@ -9,7 +9,7 @@ import { awardBadges, BADGES, loadHistory } from '../core/badges';
 import { closeRunning, prefilledEnd, running } from '../core/actions';
 import { addDays, formatMin, localDate, reflectDate } from '../core/calendar';
 import { liveActivities } from '../core/library';
-import { highlightOf, type PlanItem } from '../core/plan';
+import { applySlide, highlightOf, newItem, plannedOf, resolveClash, type PlanItem, type Slot } from '../core/plan';
 import { prayerTimes } from '../core/prayer';
 import {
   addQiyam,
@@ -43,6 +43,7 @@ import { repo } from './db';
 import { hhmm } from './fields';
 import { addMin, Btn, Chip, EmptyState, ErrorText, Group, Kicker, Row, Sheet, SlotPicker, Tag, TimeSheet } from './kit';
 import { C, R, s } from './theme';
+import { ClashNote } from './TaskSheet';
 import { dayTitle, HighlightCard, slotOf, WeekStrip } from './Today';
 import { Jar, openDatesNow } from './Week';
 
@@ -439,52 +440,65 @@ function QiyamStep({ draft, set }: StepProps) {
 
 // F30 RF-6: a task from tomorrow's plan or a new one, then a slot (D79). Skippable: Plan picks it tomorrow (F8) [D24].
 function TomorrowStep({ draft, ctx, set }: StepProps) {
-  const tomorrow = draft.tomorrow!;
-  const current = highlightOf(tomorrow);
-  const [pickId, setPickId] = useState<string>();
+  // F30 RF-6: pick from your library (never prayers) or type one, then a slot [D24]. Each pick is applied to
+  // tomorrow as it was when the step opened, so changing it replaces the earlier pick.
+  const [base] = useState(draft.tomorrow!);
+  const current = highlightOf(draft.tomorrow!);
+  const library = liveActivities(ctx.lib);
+  const [activityId, setActivityId] = useState<string>();
   const [title, setTitle] = useState('');
   const [start, setStart] = useState('');
   const [length, setLength] = useState(60);
-  // Applied as soon as it has a name and a start.
-  const apply = (p: { pickId?: string; title: string; start: string; length: number }) => {
-    if ((!p.pickId && !p.title.trim()) || !p.start) return;
-    const slot = slotOf(tomorrow.date, p.start, addMin(p.start, p.length));
-    set(pickTomorrowHighlight(draft, ctx, p.pickId ? { itemId: p.pickId, ...slot } : { title: p.title, ...slot }));
+  type Pick = { activityId?: string; title: string; start: string; length: number };
+  const nameOf = (p: Pick) => library.find((a) => a.id === p.activityId)?.name ?? p.title.trim();
+  const slotFor = (p: Pick) => slotOf(base.date, p.start, addMin(p.start, p.length));
+  // F72, F73: the overlap check on the slot [D79]; while it shows, nothing is applied until a button is tapped.
+  const clashOf = (p: Pick) => {
+    if (!nameOf(p) || !p.start) return undefined;
+    const sl = slotFor(p);
+    const candidate = { ...(plannedOf(base, p.activityId) ?? newItem(base.date, ctx.timeZone, { title: nameOf(p) })), plannedStart: sl.start, plannedEnd: sl.end };
+    return { candidate, clash: resolveClash(base, candidate) };
   };
-  const state = { pickId, title, start, length };
+  const apply = (p: Pick, at?: Slot, slide: PlanItem[] = []) => {
+    if (!nameOf(p) || !p.start) return;
+    set(pickTomorrowHighlight({ ...draft, tomorrow: applySlide(base, slide) }, ctx, { title: nameOf(p), activityId: p.activityId, ...(at ?? slotFor(p)) }));
+  };
+  // Applied as soon as it has a name and a start, unless it overlaps.
+  const change = (p: Pick) => (clashOf(p)?.clash ? set({ ...draft, tomorrow: base }) : apply(p));
+  const state = { activityId, title, start, length };
+  const checked = clashOf(state);
   return (
     <>
       {current && <HighlightCard item={current} />}
-      <Kicker>From tomorrow&apos;s plan</Kicker>
-      <View style={s.row}>
-        {tomorrow.items
-          .filter((i) => !i.isHighlight)
-          .map((i) => (
-            <Chip
-              key={i.id}
-              label={i.title}
-              color={C.purple}
-              on={pickId === i.id}
-              onPress={() => {
-                const st = i.plannedStart ? hhmm(i.plannedStart) : start;
-                const len = i.plannedStart ? Math.round((+i.plannedEnd! - +i.plannedStart) / 60_000) : length;
-                setPickId(i.id);
-                setTitle('');
-                setStart(st);
-                setLength(len);
-                apply({ pickId: i.id, title: '', start: st, length: len });
-              }}
-            />
-          ))}
-      </View>
+      {library.length > 0 && (
+        <>
+          <Kicker>From your library</Kicker>
+          <View style={s.row}>
+            {library.map((a) => (
+              <Chip
+                key={a.id}
+                label={a.name}
+                color={C.purple}
+                on={activityId === a.id}
+                onPress={() => {
+                  setActivityId(a.id);
+                  setTitle('');
+                  setLength(a.defaultDurationMin);
+                  change({ ...state, activityId: a.id, title: '', length: a.defaultDurationMin });
+                }}
+              />
+            ))}
+          </View>
+        </>
+      )}
       <TextInput
         style={[s.input, { backgroundColor: C.s1 }]}
         value={title}
         onChangeText={(t) => {
           setTitle(t);
-          setPickId(undefined);
+          setActivityId(undefined);
         }}
-        onEndEditing={() => apply({ ...state, pickId: undefined })}
+        onEndEditing={() => change({ ...state, activityId: undefined })}
         placeholder="or: what matters most tomorrow?"
         placeholderTextColor={C.muted}
         accessibilityLabel="Tomorrow's Highlight"
@@ -492,14 +506,28 @@ function TomorrowStep({ draft, ctx, set }: StepProps) {
       <SlotPicker
         start={start}
         length={length}
+        own={library.find((a) => a.id === activityId)?.defaultDurationMin}
         accent={C.purple}
         suggest="09:00"
         onChange={(st, len) => {
           setStart(st);
           setLength(len);
-          apply({ ...state, start: st, length: len });
+          change({ ...state, start: st, length: len });
         }}
       />
+      {checked?.clash && (
+        <ClashNote
+          plan={base}
+          candidate={checked.candidate}
+          clash={checked.clash}
+          suggest="09:00"
+          onSave={(at, slide) => apply(state, at, slide)}
+          onMove={(v) => {
+            setStart(v);
+            change({ ...state, start: v });
+          }}
+        />
+      )}
       <Text style={s.caption}>You can also pick it on the Plan tab tomorrow.</Text>
     </>
   );

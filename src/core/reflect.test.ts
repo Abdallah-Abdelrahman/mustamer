@@ -1,7 +1,7 @@
 import { atLocal } from './calendar';
 import { seedLibrary } from './library';
 import type { DayPlan, PlanItem } from './plan';
-import { finishReflect, next, runningOf, setEnd, pickTomorrowHighlight, qiyamNothing, rateHighlight, setFocus, setReason, startReflect, toggleMove, type ReflectContext, type ReflectDraft } from './reflect';
+import { finishReflect, historyNeedsPage, next, runningOf, setEnd, pickTomorrowHighlight, qiyamNothing, rateHighlight, setFocus, setReason, startReflect, toggleMove, type ReflectContext, type ReflectDraft } from './reflect';
 import { createRepository, memoryRows } from './repository';
 
 const tz = 'Africa/Cairo';
@@ -98,4 +98,14 @@ test('a task started yesterday with no Done shows in today\'s Still running and 
   expect([d.step, runningOf(d).map((i) => i.id), d.ends.gym]).toEqual(['running', ['gym'], at(thu, '16:40')]);
   d = ok(next(d, ctx, repo));
   expect(d.earlier[0].items.map((i) => [i.outcome, i.actualEnd])).toEqual([['done', at(thu, '16:40')]]);
+});
+
+test('Reflect history fills itself down to day 1 across the Saturday week start, no touch needed [D22, F34]', () => {
+  // Two nights: Sat 12 Dec is on this week's page, day 1 (Fri 11 Dec) on last week's. A short list asks for
+  // the next page by itself; once last week is in, day 1 is reached and loading stops.
+  const today = '2026-12-12';
+  const first = '2026-12-11';
+  expect(historyNeedsPage(today, 1, first, 400, 800)).toBe(true);
+  expect(historyNeedsPage(today, 2, first, 500, 800)).toBe(false);
+  expect(historyNeedsPage('2026-12-19', 1, first, 2000, 800)).toBe(false); // already taller than the screen
 });

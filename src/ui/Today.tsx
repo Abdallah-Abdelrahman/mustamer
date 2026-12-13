@@ -24,7 +24,10 @@ export const dayTitle = (d: PlanDate) => new Date(`${d}T12:00:00`).toLocaleDateS
 
 export function contextOf(date: PlanDate): PlanContext {
   const st = repo.settings()!;
-  return { date, lib: repo.library()!, prayers: prayerTimes(date, st.coordinates, st.prayerMethod), timeZone: systemClock.timeZone };
+  const fajrOf = (d: PlanDate) => prayerTimes(d, st.coordinates, st.prayerMethod).fajr;
+  // F75: once its Reflect is saved the date is final; nothing new is added to it [D21].
+  const final = isFinal(date, repo.reflections(date, date).length > 0, new Date(), fajrOf);
+  return { date, lib: repo.library()!, prayers: prayerTimes(date, st.coordinates, st.prayerMethod), timeZone: systemClock.timeZone, final };
 }
 
 export const planOf = (date: PlanDate) => repo.plan(date) ?? syncTemplate(undefined, contextOf(date));
@@ -274,11 +277,15 @@ const PAGES: ((p: TabProps) => ReactNode)[] = [(p) => <PlanTab {...p} />, Action
 
 type Editing = { item?: PlanItem; highlight?: boolean } | undefined;
 
-// F7 TD-1, F8 TD-2, F12 TD-6, F13 TD-7, F15 TD-9, F57 TD-10.
+// F7 TD-1, F8 TD-2, F12 TD-6, F13 TD-7, F15 TD-9, F57 TD-10, F75 TD-13.
+// F75: after that date's Reflect the plan is read-only: no adding, no edit sheets, no Start pills [D21].
 function PlanTab({ day, onTemplates, onTomorrow }: TabProps) {
   const [editing, setEditing] = useState<Editing>();
   const { plan, date, today } = day;
   const ctx = contextOf(date);
+  const closed = !!ctx.final;
+  const reflected = repo.reflections(date, date)[0];
+  const edit = (item: PlanItem) => (closed ? undefined : () => setEditing({ item }));
   const now = new Date();
   const highlight = highlightOf(plan);
   const flagged = overlaps(plan);
@@ -313,7 +320,7 @@ function PlanTab({ day, onTemplates, onTomorrow }: TabProps) {
           icon={Calendar}
           title="Nothing planned today"
           body="Your day fills from your weekly routine. Build it in Templates, or add a one-off task now."
-          action={{ label: '+ Add task', onPress: () => setEditing({}) }}
+          action={closed ? undefined : { label: '+ Add task', onPress: () => setEditing({}) }}
           text={{ label: 'Open Templates', onPress: onTemplates }}
         />
       )}
@@ -329,10 +336,10 @@ function PlanTab({ day, onTemplates, onTomorrow }: TabProps) {
       {highlight ? (
         <HighlightCard
           item={highlight}
-          onPress={() => setEditing({ item: highlight })}
-          onAct={isDue(highlight, today, now) ? () => day.save(applyEvent(plan, { kind: highlight.actualStart ? 'done' : 'start', itemId: highlight.id, at: new Date() })) : undefined}
+          onPress={edit(highlight)}
+          onAct={!closed && isDue(highlight, today, now) ? () => day.save(applyEvent(plan, { kind: highlight.actualStart ? 'done' : 'start', itemId: highlight.id, at: new Date() })) : undefined}
         />
-      ) : empty ? null : date === today ? (
+      ) : empty || closed ? null : date === today ? (
         // F8: Reflect was skipped last night, so today's Highlight is picked here [S81, D56].
         <View style={{ borderWidth: 1, borderStyle: 'dashed', borderColor: C.gold, borderRadius: R.card, padding: 14, gap: 6 }}>
           <View style={[s.row, { gap: 6 }]}>
@@ -349,11 +356,11 @@ function PlanTab({ day, onTemplates, onTomorrow }: TabProps) {
       {timed.map((i, n) => {
         const prayer = isPrayer(ctx, i);
         const before = i.before && i.outcome === 'pending';
-        const due = isDue(i, today, now);
+        const due = !closed && isDue(i, today, now);
         return (
           <View key={i.id} style={{ gap: 10 }}>
             {n === nowAt && <NowLine />}
-            <TimelineRow time={hhmm(i.plannedStart!)} prayer={prayer} onPress={() => setEditing({ item: i })}>
+            <TimelineRow time={hhmm(i.plannedStart!)} prayer={prayer} onPress={edit(i)}>
               <View style={[s.row, { justifyContent: 'space-between', flexWrap: 'nowrap' }]}>
                 <View style={{ flex: 1, gap: 2 }}>
                   <View style={s.row}>
@@ -370,7 +377,7 @@ function PlanTab({ day, onTemplates, onTomorrow }: TabProps) {
                   </Text>
                   {flagged.has(i.id) && <Text style={{ color: C.orange, fontSize: 12 }}>Overlaps another task</Text>}
                 </View>
-                {before && (
+                {before && !closed && (
                   // One tap records it without touching streaks or Zero-Skip [D56].
                   <Btn small title={prayer ? 'I prayed' : 'Done'} onPress={() => day.save(applyEvent(plan, { kind: 'done', itemId: i.id, at: new Date() }))} />
                 )}
@@ -394,7 +401,7 @@ function PlanTab({ day, onTemplates, onTomorrow }: TabProps) {
           <Text style={[s.kicker, { marginTop: 8 }]}>Unscheduled · moved from yesterday</Text>
           <Group style={{ backgroundColor: C.s1 }}>
             {unscheduled.map((i) => (
-              <Row key={i.id} label={i.title} value="Set time" onPress={() => setEditing({ item: i })} />
+              <Row key={i.id} label={i.title} value="Set time" onPress={edit(i)} />
             ))}
           </Group>
         </>
@@ -410,8 +417,18 @@ function PlanTab({ day, onTemplates, onTomorrow }: TabProps) {
         </>
       )}
 
-      {!empty && <Btn title="+ Add task" onPress={() => setEditing({})} style={{ marginTop: 4 }} />}
-      {onTomorrow && <Btn kind="text" title="Tomorrow's plan" onPress={onTomorrow} />}
+      {!empty && !closed && <Btn title="+ Add task" onPress={() => setEditing({})} style={{ marginTop: 4 }} />}
+      {closed && reflected ? (
+        // F75 TD-13: the closing card at the end of the plan.
+        <View style={{ backgroundColor: C.s1, borderRadius: R.card, padding: 16, alignItems: 'center', gap: 6, marginTop: 4 }}>
+          <Moon size={24} color={C.purple} />
+          <Text style={s.section}>Today is closed</Text>
+          <Text style={[s.body, { color: C.muted, textAlign: 'center' }]}>You reflected at {hhmm(reflected.completedAt)}. New tasks go on tomorrow&apos;s plan.</Text>
+          {onTomorrow && <Btn small title="Tomorrow's plan" onPress={onTomorrow} style={{ alignSelf: 'center', marginTop: 6 }} />}
+        </View>
+      ) : (
+        onTomorrow && <Btn kind="text" title="Tomorrow's plan" onPress={onTomorrow} />
+      )}
 
       {editing?.highlight && <HighlightSheet day={day} ctx={ctx} close={() => setEditing(undefined)} />}
       {editing && !editing.highlight && (

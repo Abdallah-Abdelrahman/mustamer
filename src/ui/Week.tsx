@@ -1,5 +1,5 @@
 import { AlarmClock, Check, ChevronLeft, ChevronRight, Flame, LayoutGrid, Medal, Moon, Repeat, Sparkles, Star, Sunrise, Trophy, X, Zap, type LucideIcon } from 'lucide-react-native';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Animated, Easing, Pressable, ScrollView, Text, View } from 'react-native';
 import Svg, { Circle, Defs, Path, RadialGradient, Stop } from 'react-native-svg';
 import { refresh } from '../adapters/refresh';
@@ -8,7 +8,7 @@ import { badges, BADGES, loadHistory, type BadgeStatus } from '../core/badges';
 import { addDays, formatMin, isFinal, localDate, weekday, weekStart, type PlanDate } from '../core/calendar';
 import { highlightOf, type DayPlan } from '../core/plan';
 import { prayerTimes } from '../core/prayer';
-import { dueReview, firstDay, reviewCounts, reviewWeekStart } from '../core/reflect';
+import { dueReview, firstDay, historyFrom, historyNeedsPage, reviewCounts, reviewWeekStart } from '../core/reflect';
 import type { QiyamEntry } from '../core/repository';
 import { weeklyStats } from '../core/stats';
 import { ActionTab } from './DayTabs';
@@ -197,6 +197,7 @@ function PastDay({ date, today, back }: { date: PlanDate; today: PlanDate; back:
 
 // F34 WK-1, F35 WK-2, F61 WK-4: this week's numbers so far, a waiting review on top, then the Reflect history,
 // paged per week into earlier weeks [S51-S54, D22]. Badges moved to their own screen (F69).
+// F34: pages also load by themselves until the list fills the screen or day 1 is in, so no touch is needed.
 // Re-renders on `version` (app refresh) without remounting, so an open sheet survives [F9].
 export default function Week({ onMenu }: { onMenu: () => void; version: number }) {
   const [, bump] = useState(0);
@@ -210,7 +211,7 @@ export default function Week({ onMenu }: { onMenu: () => void; version: number }
   const rws = review && reviewWeekStart(review);
   const firstDays = !repo.reflections('0000-01-01', today).length;
   const first = firstDay(repo);
-  const fromOf = (w: number) => addDays(ws, -7 * (w - 1));
+  const fromOf = (w: number) => historyFrom(today, w);
   const more = (w: number) => !!first && fromOf(w) > first;
   // The next page: one more week, or more until a night shows up or day 1 is reached.
   const nextPage = (w: number) => {
@@ -220,6 +221,8 @@ export default function Week({ onMenu }: { onMenu: () => void; version: number }
   };
   const [weeks, setWeeks] = useState(() => (nights(fromOf(1), today).length ? 1 : nextPage(1)));
   const history = nights(fromOf(weeks), today);
+  const size = useRef({ screen: 0, content: 0 });
+  const fill = () => historyNeedsPage(today, weeks, first, size.current.content, size.current.screen) && setWeeks(nextPage(weeks));
 
   if (past) return <PastDay date={past} today={today} back={() => setPast(undefined)} />;
   return (
@@ -227,6 +230,14 @@ export default function Week({ onMenu }: { onMenu: () => void; version: number }
       style={{ backgroundColor: C.bg }}
       contentContainerStyle={[s.screen, { paddingBottom: TAB_INSET }]}
       scrollEventThrottle={200}
+      onLayout={(e) => {
+        size.current.screen = e.nativeEvent.layout.height;
+        fill();
+      }}
+      onContentSizeChange={(_, h) => {
+        size.current.content = h;
+        fill();
+      }}
       onScroll={({ nativeEvent: e }) => {
         if (more(weeks) && e.contentOffset.y + e.layoutMeasurement.height >= e.contentSize.height - 300) setWeeks(nextPage(weeks));
       }}

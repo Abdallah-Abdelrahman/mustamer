@@ -5,7 +5,7 @@ import { Text, TextInput, View } from 'react-native';
 import { applyEvent } from '../core/actions';
 import { addDays, formatMin, weekday, type PlanDate } from '../core/calendar';
 import { liveActivities, saveOneOff, startAt } from '../core/library';
-import { addMoved, addTask, applySlide, editTask, newItem, removeTask, resolveClash, setHighlight, type Clash, type DayPlan, type PlanContext, type PlanItem, type Slot } from '../core/plan';
+import { addMoved, addTask, applySlide, editTask, newItem, plannedOf, removeTask, resolveClash, setHighlight, type Clash, type DayPlan, type PlanContext, type PlanItem, type Slot } from '../core/plan';
 import { aroundText, isBefore, type Prayer } from '../core/prayer';
 import { BUILTIN_SOUNDS } from '../core/sounds';
 import { repo } from './db';
@@ -297,26 +297,29 @@ export function ClashNote({ plan, candidate, clash, suggest, onSave, onMove }: {
   );
 }
 
-// F21 SH-5: pick a planned task or type one, then a time slot. Today's fallback when Reflect was skipped [S81, D56].
+// F21 SH-5: pick from your library (never prayers) or type one, then a time slot. Today's fallback when Reflect
+// was skipped [S81, D24, D56]. A pick takes the activity's length; if it is already planned today, that item moves.
 // F72, F73: the overlap check before Set [D79].
 export function HighlightSheet({ day, ctx, close }: { day: Day; ctx: PlanContext; close: () => void }) {
   const { plan, date, today } = day;
-  const [pickId, setPickId] = useState<string>();
+  const library = liveActivities(ctx.lib);
+  const [activityId, setActivityId] = useState<string>();
   const [title, setTitle] = useState('');
   const [start, setStart] = useState('');
   const [length, setLength] = useState(60);
   const [error, setError] = useState('');
 
-  const picked = plan.items.find((i) => i.id === pickId);
+  const name = library.find((a) => a.id === activityId)?.name ?? title.trim();
+  const picked = plannedOf(plan, activityId);
   const slot = start ? slotOf(date, start, addMin(start, length)) : undefined;
-  const candidate = slot && { ...(picked ?? newItem(date, ctx.timeZone, { title })), plannedStart: slot.start, plannedEnd: slot.end };
+  const candidate = slot && { ...(picked ?? newItem(date, ctx.timeZone, { title: name })), plannedStart: slot.start, plannedEnd: slot.end };
   const clash = candidate && resolveClash(plan, candidate);
 
   const submit = (at?: Slot, slide: PlanItem[] = []) => {
-    if (!pickId && !title.trim()) return setError('Pick a task or type one.');
+    if (!name) return setError('Pick one or type one.');
     const sl = at ?? slot;
     if (!sl) return setError('Set a start time.');
-    const err = day.save(setHighlight(applySlide(plan, slide), ctx, pickId ? { itemId: pickId, ...sl } : { title, ...sl }));
+    const err = day.save(setHighlight(applySlide(plan, slide), ctx, { title: name, activityId, ...sl }));
     if (err) setError(err);
     else close();
   };
@@ -332,23 +335,20 @@ export function HighlightSheet({ day, ctx, close }: { day: Day; ctx: PlanContext
       onCancel={close}
       action={clash ? undefined : { label: 'Set', onPress: () => submit() }}
     >
-      {plan.items.length > 0 && (
+      {library.length > 0 && (
         <>
-          <Kicker>Pick a task</Kicker>
+          <Kicker>From your library</Kicker>
           <View style={s.row}>
-            {plan.items.map((i) => (
+            {library.map((a) => (
               <Chip
-                key={i.id}
-                label={i.title}
-                on={pickId === i.id}
+                key={a.id}
+                label={a.name}
+                on={activityId === a.id}
                 onPress={() => {
-                  setPickId(i.id);
+                  setActivityId(a.id);
                   setTitle('');
+                  setLength(a.defaultDurationMin);
                   setError('');
-                  if (i.plannedStart) {
-                    setStart(hhmm(i.plannedStart));
-                    setLength(minutesOf(i)!);
-                  }
                 }}
               />
             ))}
@@ -360,7 +360,7 @@ export function HighlightSheet({ day, ctx, close }: { day: Day; ctx: PlanContext
         value={title}
         onChangeText={(t) => {
           setTitle(t);
-          setPickId(undefined);
+          setActivityId(undefined);
           setError('');
         }}
         placeholder="or: what matters most today?"
@@ -370,8 +370,8 @@ export function HighlightSheet({ day, ctx, close }: { day: Day; ctx: PlanContext
       <SlotPicker
         start={start}
         length={length}
-        own={minutesOf(picked)}
-        suggest={nextFree(plan, date, today, pickId)}
+        own={library.find((a) => a.id === activityId)?.defaultDurationMin}
+        suggest={nextFree(plan, date, today, picked?.id)}
         error={error}
         onChange={(st, len) => {
           setStart(st);
@@ -384,7 +384,7 @@ export function HighlightSheet({ day, ctx, close }: { day: Day; ctx: PlanContext
           plan={plan}
           candidate={candidate}
           clash={clash}
-          suggest={nextFree(plan, date, today, pickId)}
+          suggest={nextFree(plan, date, today, picked?.id)}
           onSave={submit}
           onMove={(v) => {
             setStart(v);

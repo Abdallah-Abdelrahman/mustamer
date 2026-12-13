@@ -38,7 +38,9 @@ export type DayPlan = {
   droppedEntryIds: string[]; // template items deleted by hand from this plan only
 };
 
-export type PlanContext = { date: PlanDate; lib: Library; prayers: PrayerTimes; timeZone: string };
+// `final`: that date's Reflect is saved (or its next Fajr passed), so nothing new is added to it [D21].
+export type PlanContext = { date: PlanDate; lib: Library; prayers: PrayerTimes; timeZone: string; final?: boolean };
+export const CLOSED_ERROR = "This day is closed. New tasks go on tomorrow's plan.";
 
 export type Slot = { start: Date; end: Date };
 // Tomorrow's Highlight: a task already in the plan, or free text / a library activity with a time slot.
@@ -130,12 +132,19 @@ export const addMoved = (plan: DayPlan, sources: PlanItem[]): DayPlan => ({
 });
 
 // One Highlight per plan, pinned with its time slot [D24]. Replaces any earlier pick.
+// A library pick that is already planned that day makes that item the Highlight, moved to the slot [D24].
+export const plannedOf = (plan: DayPlan, activityId?: string) =>
+  activityId ? plan.items.find((i) => i.activityId === activityId && i.outcome === 'pending') : undefined;
 export function setHighlight(plan: DayPlan, ctx: PlanContext, pick: HighlightPick): DayPlan | string {
   if (!startsInDay(ctx, pick.start)) return QIYAM_ERROR;
   const slot = { plannedStart: pick.start, plannedEnd: pick.end };
   const items = plan.items.map((i) => (i.isHighlight ? { ...i, isHighlight: false } : i));
-  if ('itemId' in pick)
-    return { ...plan, items: items.map((i) => (i.id === pick.itemId ? { ...i, ...slot, isHighlight: true, unscheduled: false } : i)) };
+  const planned = 'activityId' in pick ? plannedOf(plan, pick.activityId) : undefined;
+  if ('itemId' in pick || planned) {
+    const id = 'itemId' in pick ? pick.itemId : planned!.id;
+    return { ...plan, items: items.map((i) => (i.id === id ? { ...i, ...slot, isHighlight: true, unscheduled: false } : i)) };
+  }
+  if (ctx.final) return CLOSED_ERROR;
   if (!pick.title.trim()) return 'Title is required.';
   const item = newItem(plan.date, ctx.timeZone, { title: pick.title.trim(), activityId: pick.activityId, isHighlight: true, ...slot });
   return { ...plan, items: [...items, item] };
@@ -219,6 +228,7 @@ export function addTask(
   task: { title: string; activityId?: string; timing?: PlanItem['timing'] } & Slot,
   now: Date,
 ): DayPlan | string {
+  if (ctx.final) return CLOSED_ERROR;
   if (!task.title.trim()) return 'Title is required.';
   if (!startsInDay(ctx, task.start)) return QIYAM_ERROR;
   const item = newItem(plan.date, ctx.timeZone, {

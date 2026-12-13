@@ -152,6 +152,12 @@ export const reviewCounts = (reviewDay: PlanDate, firstDay: PlanDate | undefined
 // Day 1 is the date of the first plan; undefined before first run.
 export const firstDay = (repo: Repository): PlanDate | undefined => repo.plans('0000-01-01', '9999-12-31')[0]?.date;
 
+// F34 Reflect history [D22]: page `w` reaches back to the Saturday w - 1 weeks before this week's. Pages keep
+// loading by themselves while the list is shorter than the screen plus 300 px and day 1 isn't in yet.
+export const historyFrom = (today: PlanDate, w: number) => addDays(weekStart(today), -7 * (w - 1));
+export const historyNeedsPage = (today: PlanDate, w: number, first: PlanDate | undefined, contentH: number, screenH: number) =>
+  !!first && historyFrom(today, w) > first && contentH < screenH + 300;
+
 // A review day in the last week that passed without its review: offered on app open, with its own reminder [D35].
 export function dueReview(today: PlanDate, reviewDay: Weekday, reviewed: PlanDate[]): PlanDate | undefined {
   const last = [1, 2, 3, 4, 5, 6, 7].map((n) => addDays(today, -n)).find((d) => weekday(d) === reviewDay)!;
