@@ -7,13 +7,14 @@ import { previewSound } from '../adapters/sounds';
 import { systemClock } from '../adapters/systemClock';
 import { awardBadges, BADGES, loadHistory } from '../core/badges';
 import { closeRunning, prefilledEnd, running } from '../core/actions';
-import { addDays, atLocal, formatMin, localDate, reflectDate } from '../core/calendar';
+import { addDays, formatMin, localDate, reflectDate } from '../core/calendar';
 import { liveActivities, startAt } from '../core/library';
-import { applySlide, firstFree, highlightOf, newItem, plannedOf, resolveClash, type PlanItem, type Slot } from '../core/plan';
+import { applySlide, highlightOf, highlightStart, newItem, plannedOf, resolveClash, type PlanItem, type Slot } from '../core/plan';
 import { prayerTimes } from '../core/prayer';
 import {
   addQiyam,
   celebrated,
+  changeTomorrowHighlight,
   finishReflect,
   firstDay,
   isLast,
@@ -89,7 +90,6 @@ const cap = (w: string) => w[0].toUpperCase() + w.slice(1);
 export default function Reflect({ onClose }: { onClose: () => void }) {
   const [draft, setDraft] = useState<ReflectDraft | string>(() => startReflect(repo, reflectCtx()));
   const [error, setError] = useState('');
-  const [blocked, setBlocked] = useState(''); // a step that can't be left yet says why (F30)
   if (typeof draft === 'string')
     return (
       <View style={[s.screen, { flex: 1 }]}>
@@ -139,21 +139,21 @@ export default function Reflect({ onClose }: { onClose: () => void }) {
             <View key={st} style={{ flex: 1, height: 4, borderRadius: 2, backgroundColor: i <= at ? C.purple : C.s2 }} />
           ))}
         </View>
-        <Step draft={draft} ctx={ctx} set={go} block={setBlocked} />
+        <Step draft={draft} ctx={ctx} set={go} />
       </ScrollView>
       <View style={{ paddingHorizontal: 16, paddingBottom: 40, gap: 8 }}>
         <ErrorText>{error}</ErrorText>
         {isLast(draft, ctx) ? (
-          <Btn title="Finish" kind="purple" onPress={() => (blocked ? setError(blocked) : finish())} />
+          <Btn title="Finish" kind="purple" onPress={finish} />
         ) : (
-          <Btn title={draft.step === 'running' ? 'Looks right' : 'Next'} kind="purple" onPress={() => (blocked ? setError(blocked) : go(next(draft, ctx, repo)))} />
+          <Btn title={draft.step === 'running' ? 'Looks right' : 'Next'} kind="purple" onPress={() => go(next(draft, ctx, repo))} />
         )}
       </View>
     </View>
   );
 }
 
-type StepProps = { draft: ReflectDraft; ctx: ReflectContext; set: (r: ReflectDraft | string) => void; block: (why: string) => void };
+type StepProps = { draft: ReflectDraft; ctx: ReflectContext; set: (r: ReflectDraft | string) => void };
 
 function Step(p: StepProps) {
   switch (p.draft.step) {
@@ -440,7 +440,7 @@ function QiyamStep({ draft, set }: StepProps) {
 }
 
 // F30 RF-6: a task from tomorrow's plan or a new one, then a slot (D79). Skippable: Plan picks it tomorrow (F8) [D24].
-function TomorrowStep({ draft, ctx, set, block }: StepProps) {
+function TomorrowStep({ draft, ctx, set }: StepProps) {
   // F30 RF-6: pick from your library (never prayers) or type one, then a slot [D24]. Each pick is applied to
   // tomorrow as it was when the step opened, so changing it replaces the earlier pick.
   // F30, F79: fixed time or around a prayer (D12); a name prefills Start with the first free slot from 09:00
@@ -465,8 +465,8 @@ function TomorrowStep({ draft, ctx, set, block }: StepProps) {
   // A name without a time gets the first free slot from 09:00 [D24].
   const prefilled = (p: Pick): Pick => {
     if (p.start || p.around.on || !nameOf(p)) return p;
-    const nine = atLocal(base.date, '09:00', ctx.timeZone);
-    const free = firstFree(base, { ...itemOf(p), plannedStart: nine, plannedEnd: new Date(+nine + p.length * 60_000) }, nine);
+    const free = highlightStart(base, { ...itemOf(p), plannedStart: ctx.now, plannedEnd: new Date(+ctx.now + p.length * 60_000) }, ctx.now, ctx.timeZone);
+    if (!free) return p;
     setStart(hhmm(free));
     return { ...p, start: hhmm(free) };
   };
@@ -485,17 +485,10 @@ function TomorrowStep({ draft, ctx, set, block }: StepProps) {
   };
   const change = (next: Pick) => {
     const p = prefilled(next);
-    if (!nameOf(p)) return set({ ...draft, tomorrow: base });
-    return clashOf(p)?.clash ? set({ ...draft, tomorrow: base }) : apply(p);
+    set(changeTomorrowHighlight(draft, ctx, base, { title: nameOf(p), activityId: p.activityId, timing: p.around.on ? p.around.timing : undefined, slot: slotFor(p) }));
   };
   const state: Pick = { activityId, title, start, length, around };
   const checked = clashOf(state);
-  const missing = !!nameOf(state) && !slotFor(state) ? 'Pick a time for your Highlight' : '';
-  // Next waits until the named Highlight has a time, or the name is cleared (skipping stays allowed).
-  useEffect(() => {
-    block(missing);
-    return () => block('');
-  }, [missing, block]);
   return (
     <>
       {current && <HighlightCard item={current} />}
@@ -546,7 +539,6 @@ function TomorrowStep({ draft, ctx, set, block }: StepProps) {
         own={library.find((a) => a.id === activityId)?.defaultDurationMin}
         accent={C.purple}
         suggest="09:00"
-        error={missing}
         day={around.on ? 'tomorrow' : undefined}
         startRow={
           around.on ? (

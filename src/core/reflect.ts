@@ -1,8 +1,8 @@
 import { closeRunning, missPending, prefilledEnd, qiyamEntry, running, settle } from './actions';
 import { addDays, atLocal, dayCutoff, localDate, reflectDate, weekday, weekStart, type PlanDate, type Weekday } from './calendar';
 import type { Library } from './library';
-import { buildPlan, highlightOf, setHighlight, type DayPlan, type HighlightPick, type PlanContext } from './plan';
-import type { PrayerTimes } from './prayer';
+import { buildPlan, HIGHLIGHT_TIME_ERROR, highlightOf, highlightTimeError, newItem, plannedOf, setHighlight, type DayPlan, type HighlightPick, type PlanContext, type Slot } from './plan';
+import type { AroundPrayer, PrayerTimes } from './prayer';
 import type { BadgeAward, QiyamEntry, Repository } from './repository';
 
 // Story 46 order [D21]. Steps with nothing to show are passed over; 'skipped' always shows (F60 when empty).
@@ -35,6 +35,7 @@ export type ReflectDraft = {
   qiyam: QiyamEntry[];
   qiyamNothing: boolean;
   tomorrow?: DayPlan; // built when the tomorrow step opens, so its Highlight can be one of its tasks
+  heldHighlight?: string; // a named Highlight not saved yet: no slot, or its overlap warning is still open
   celebrations: BadgeAward[];
 };
 
@@ -83,6 +84,7 @@ function stepError(d: ReflectDraft): string | null {
   if (d.step === 'running' && runningOf(d).some((i) => d.ends[i.id] < i.actualStart!)) return 'An end must be after its start.';
   if (d.step === 'skipped' && toExplain(d).some((i) => !i.skipReason)) return 'Give each skipped or missed task a reason.';
   if (d.step === 'highlight' && ['pending', 'missed'].includes(highlightOf(d.plan)!.outcome)) return 'Did you do your Highlight?';
+  if (d.step === 'tomorrow' && d.heldHighlight) return HIGHLIGHT_TIME_ERROR;
   if (d.step === 'focus' && !d.focus) return 'Rate your focus from 1 to 5.';
   if (d.step === 'qiyam' && !d.qiyam.length && !d.qiyamNothing) return 'Add what you did, or tap "nothing happened".';
   return null;
@@ -139,7 +141,18 @@ export const qiyamNothing = (d: ReflectDraft): ReflectDraft => ({ ...d, qiyam: [
 // Step 6: tomorrow's Highlight and its slot [D24]
 export function pickTomorrowHighlight(d: ReflectDraft, ctx: ReflectContext, pick: HighlightPick): ReflectDraft | string {
   const tomorrow = setHighlight(d.tomorrow!, planCtx(ctx, tomorrowOf(d)), pick);
-  return typeof tomorrow === 'string' ? tomorrow : { ...d, tomorrow };
+  return typeof tomorrow === 'string' ? tomorrow : { ...d, tomorrow, heldHighlight: undefined };
+}
+
+// D24, D79 (F30, F79): each pick applies to `base`, tomorrow as the step opened it. A name with no slot, or whose
+// slot overlaps, saves nothing and holds Next and Finish; an empty name skips.
+export type TomorrowPick = { title: string; activityId?: string; timing?: AroundPrayer; slot?: Slot };
+export function changeTomorrowHighlight(d: ReflectDraft, ctx: ReflectContext, base: DayPlan, pick: TomorrowPick): ReflectDraft | string {
+  const { slot, ...rest } = pick;
+  const held = { ...d, tomorrow: base, heldHighlight: pick.title.trim() || undefined };
+  const item = plannedOf(base, pick.activityId) ?? newItem(base.date, ctx.timeZone, { title: pick.title });
+  const candidate = slot && { ...item, plannedStart: slot.start, plannedEnd: slot.end };
+  return !slot || !held.heldHighlight || highlightTimeError(base, pick.title, candidate) ? held : pickTomorrowHighlight(held, ctx, { ...rest, ...slot });
 }
 
 // Step 7 covers the most recent Saturday-to-Friday week, or this week when run on Friday [D22, D35].
@@ -155,12 +168,16 @@ export const firstDay = (repo: Repository): PlanDate | undefined => repo.plans('
 // F14, F76: the Today bar follows the date Reflect would close [D54]. Between midnight and Fajr with the
 // day before not reflected it is that day's late bar, open until Fajr; after Reflect time it is ready;
 // before, tonight's. Gone once that date is reflected (and so after Fajr, when the date moves on).
-export function reflectBar(now: Date, timeZone: string, fajrOf: (d: PlanDate) => Date, reflected: (d: PlanDate) => boolean, timeOf: (d: PlanDate) => string) {
+type ReflectTimes = { reflectTime: string; reflectOverride?: { date: PlanDate; time: string } };
+// A Reflect time changed from its notification applies only to its own date [D10].
+export const reflectTimeOf = (date: PlanDate, t: ReflectTimes) => (t.reflectOverride?.date === date ? t.reflectOverride.time : t.reflectTime);
+
+export function reflectBar(now: Date, timeZone: string, fajrOf: (d: PlanDate) => Date, reflected: (d: PlanDate) => boolean, times: ReflectTimes) {
   const date = reflectDate(now, timeZone, fajrOf);
   if (reflected(date)) return undefined;
   const today = localDate(now, timeZone);
   if (date !== today) return { date, state: 'late' as const, until: fajrOf(today) };
-  return { date, state: now >= atLocal(date, timeOf(date), timeZone) ? ('ready' as const) : ('tonight' as const) };
+  return { date, state: now >= atLocal(date, reflectTimeOf(date, times), timeZone) ? ('ready' as const) : ('tonight' as const) };
 }
 
 // F34 Reflect history [D22]: page `w` reaches back to the Saturday w - 1 weeks before this week's. Pages keep

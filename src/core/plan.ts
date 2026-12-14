@@ -1,4 +1,4 @@
-import { addDays, atLocal, canStartAt, weekday, type PlanDate } from './calendar';
+import { addDays, atLocal, canStartAt, dayCutoff, weekday, type PlanDate } from './calendar';
 import { blockEntries, entryDuration, newId, QIYAM_ERROR, startAt, type Library } from './library';
 import { type AroundPrayer, type PrayerTimes } from './prayer';
 
@@ -165,14 +165,22 @@ export function buildPlan(
 // Empty means the gold "Pick today's Highlight" slot shows (Reflect was skipped) [D56].
 export const highlightOf = (plan: DayPlan) => plan.items.find((i) => i.isHighlight);
 
-// D24 (F30, F21): the first start from `from` where the candidate overlaps nothing, prefilled so a named
-// Highlight always has a time. Each clash pushes the start to the end of the item it hit.
-export function firstFree(plan: DayPlan, candidate: PlanItem, from: Date): Date {
+// D24 (F30, F21): a named Highlight's prefilled start: the first start from 09:00, or from the next minute when
+// that is later, where the candidate overlaps nothing. Each clash pushes the start to the end of the item it hit.
+// None when no free slot of its length ends by midnight.
+export function highlightStart(plan: DayPlan, candidate: PlanItem, now: Date, timeZone: string): Date | undefined {
   const length = +candidate.plannedEnd! - +candidate.plannedStart!;
-  let start = from;
+  const nine = atLocal(plan.date, '09:00', timeZone);
+  const soon = new Date(Math.ceil(+now / MIN) * MIN);
+  let start = soon > nine ? soon : nine;
   for (let c; (c = resolveClash(plan, { ...candidate, plannedStart: start, plannedEnd: new Date(+start + length) })); ) start = c.with.plannedEnd!;
-  return start;
+  return +start + length <= +dayCutoff(plan.date, timeZone) ? start : undefined;
 }
+
+// D24, D79 (F30, F21): a named Highlight is saved only with a slot that overlaps nothing; an empty name passes.
+export const HIGHLIGHT_TIME_ERROR = 'Pick a time for your Highlight';
+export const highlightTimeError = (plan: DayPlan, title: string, candidate?: PlanItem): string | null =>
+  title.trim() && (!candidate || resolveClash(plan, candidate)) ? HIGHLIGHT_TIME_ERROR : null;
 
 // Every pair of scheduled items that overlap is flagged, not just ones with the Highlight.
 export function overlaps(plan: DayPlan): Set<string> {

@@ -1,6 +1,6 @@
 import { atLocal } from './calendar';
 import { seedLibrary, type Library } from './library';
-import { addTask, buildPlan, firstFree, newItem, resolveClash, setHighlight, syncTemplate, type DayPlan, type PlanContext } from './plan';
+import { addTask, buildPlan, highlightStart, newItem, resolveClash, setHighlight, syncTemplate, type DayPlan, type PlanContext } from './plan';
 import { startAt } from './library';
 
 const tz = 'Africa/Cairo';
@@ -98,9 +98,21 @@ describe('tomorrow\'s Highlight', () => {
     const read = newItem(date, tz, { title: 'Read', plannedStart: t('09:00'), plannedEnd: t('09:30') });
     const plan: DayPlan = { ...syncTemplate(undefined, ctx), items: [...syncTemplate(undefined, ctx).items, read] };
     const named = newItem(date, tz, { title: 'Plan the week', plannedStart: t('09:00'), plannedEnd: t('10:00') });
-    const start = firstFree(plan, named, t('09:00'));
+    const start = highlightStart(plan, named, atLocal('2026-12-11', '21:30', tz), tz)!; // set in the evening Reflect
     const saved = highlight(ok(setHighlight(plan, ctx, { title: 'Plan the week', start, end: new Date(+start + 3600_000) })));
     expect([saved.title, saved.plannedStart, saved.plannedEnd]).toEqual(['Plan the week', t('09:30'), t('10:30')]);
+  });
+
+  test("today's prefill starts at the next minute when that is after 09:00", () => {
+    const named = newItem(date, tz, { title: 'Call mum', plannedStart: t('09:00'), plannedEnd: t('09:30') });
+    expect(highlightStart(syncTemplate(undefined, ctx), named, new Date(+t('09:40') + 20_000), tz)).toEqual(t('09:41'));
+  });
+
+  test('a full day gives no prefill: nothing free ends by midnight', () => {
+    const busy = newItem(date, tz, { title: 'Trip', plannedStart: t('09:00'), plannedEnd: t('23:30') });
+    const plan: DayPlan = { ...syncTemplate(undefined, ctx), items: [...syncTemplate(undefined, ctx).items, busy] };
+    const named = newItem(date, tz, { title: 'Plan the week', plannedStart: t('09:00'), plannedEnd: t('10:00') });
+    expect(highlightStart(plan, named, t('08:00'), tz)).toBeUndefined();
   });
 
   test('an around-prayer Highlight resolves from that day\'s prayer times and follows them', () => {

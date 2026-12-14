@@ -1,6 +1,6 @@
 import { DateTime } from 'luxon';
 import { addDays, atLocal, dayCutoff, formatMin, weekday, type FajrOf, type PlanDate, type Weekday } from './calendar';
-import { reviewCounts } from './reflect';
+import { reflectTimeOf, reviewCounts } from './reflect';
 import { ADHAN_SOUND, type Library } from './library';
 import type { DayPlan, PlanItem } from './plan';
 import { aroundText } from './prayer';
@@ -118,7 +118,7 @@ function reminders(input: PlannerInput): WantedNotification[] {
   const { timeZone: tz, sounds } = input;
   return input.plans.flatMap((p) => {
     const out: WantedNotification[] = [];
-    const time = input.reflectOverride?.date === p.date ? input.reflectOverride.time : input.reflectTime;
+    const time = reflectTimeOf(p.date, input);
     let reflectAt = atLocal(p.date, time, tz);
     if (reflectAt < input.fajrOf(p.date)) reflectAt = atLocal(addDays(p.date, 1), time, tz);
     if (!input.reflectedDates.includes(p.date)) {
