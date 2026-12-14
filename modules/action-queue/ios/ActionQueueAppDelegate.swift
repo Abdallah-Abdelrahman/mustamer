@@ -27,6 +27,12 @@ public class ActionQueueAppDelegate: ExpoAppDelegateSubscriber {
         actions: [UNNotificationAction(identifier: "later", title: "Later (30 min)", options: [], icon: UNNotificationActionIcon(systemImageName: "clock"))],
         intentIdentifiers: []
       ),
+      // F76: the 00:30 "still open until Fajr" reminder; Open brings the app up on that day's Reflect [D54]
+      UNNotificationCategory(
+        identifier: "reflect-open",
+        actions: [UNNotificationAction(identifier: "open", title: "Open", options: [.foreground])],
+        intentIdentifiers: []
+      ),
     ])
     NotificationCenterManager.shared.addDelegate(TaskActionHandler.shared)
     return true

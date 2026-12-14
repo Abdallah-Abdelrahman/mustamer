@@ -1,6 +1,7 @@
 import { atLocal } from './calendar';
 import { seedLibrary, type Library } from './library';
-import { addTask, buildPlan, newItem, resolveClash, syncTemplate, type DayPlan, type PlanContext } from './plan';
+import { addTask, buildPlan, firstFree, newItem, resolveClash, setHighlight, syncTemplate, type DayPlan, type PlanContext } from './plan';
+import { startAt } from './library';
 
 const tz = 'Africa/Cairo';
 const date = '2026-12-12'; // Saturday
@@ -81,5 +82,33 @@ describe('overlap check before Save', () => {
   test('a prayer clash offers no Slide', () => {
     const c = resolveClash(day(), task('Walk', '11:40', '12:10'));
     expect([c?.with.title, c?.prayer, c?.slide]).toEqual(['Dhuhr', true, undefined]);
+  });
+});
+
+// D24 (F30, F79): a named Highlight always has a time, fixed or around a prayer.
+describe('tomorrow\'s Highlight', () => {
+  const ctx: PlanContext = { date, lib: seedLibrary(), prayers, timeZone: tz };
+  const ok = (r: DayPlan | string) => {
+    if (typeof r === 'string') throw new Error(r);
+    return r;
+  };
+  const highlight = (p: DayPlan) => p.items.find((i) => i.isHighlight)!;
+
+  test('a named Highlight with no wheel touch is saved at the prefilled first free slot from 09:00', () => {
+    const read = newItem(date, tz, { title: 'Read', plannedStart: t('09:00'), plannedEnd: t('09:30') });
+    const plan: DayPlan = { ...syncTemplate(undefined, ctx), items: [...syncTemplate(undefined, ctx).items, read] };
+    const named = newItem(date, tz, { title: 'Plan the week', plannedStart: t('09:00'), plannedEnd: t('10:00') });
+    const start = firstFree(plan, named, t('09:00'));
+    const saved = highlight(ok(setHighlight(plan, ctx, { title: 'Plan the week', start, end: new Date(+start + 3600_000) })));
+    expect([saved.title, saved.plannedStart, saved.plannedEnd]).toEqual(['Plan the week', t('09:30'), t('10:30')]);
+  });
+
+  test('an around-prayer Highlight resolves from that day\'s prayer times and follows them', () => {
+    const timing = { prayer: 'fajr' as const, offsetMin: 20 };
+    const start = startAt(ctx.lib, ctx, timing, 120); // Fajr 05:00 + its 15 min + 20 = 05:35
+    const plan = ok(setHighlight(syncTemplate(undefined, ctx), ctx, { title: 'Deep work', timing, start, end: new Date(+start + 120 * 60_000) }));
+    expect([highlight(plan).plannedStart, highlight(plan).timing]).toEqual([t('05:35'), timing]);
+    const moved = syncTemplate(plan, { ...ctx, prayers: { ...prayers, fajr: t('05:05') } });
+    expect([highlight(moved).plannedStart, highlight(moved).plannedEnd]).toEqual([t('05:40'), t('07:40')]); // F79
   });
 });

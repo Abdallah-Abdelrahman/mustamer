@@ -1,5 +1,5 @@
 import { closeRunning, missPending, prefilledEnd, qiyamEntry, running, settle } from './actions';
-import { addDays, dayCutoff, reflectDate, weekday, weekStart, type PlanDate, type Weekday } from './calendar';
+import { addDays, atLocal, dayCutoff, localDate, reflectDate, weekday, weekStart, type PlanDate, type Weekday } from './calendar';
 import type { Library } from './library';
 import { buildPlan, highlightOf, setHighlight, type DayPlan, type HighlightPick, type PlanContext } from './plan';
 import type { PrayerTimes } from './prayer';
@@ -151,6 +151,17 @@ export const reviewCounts = (reviewDay: PlanDate, firstDay: PlanDate | undefined
   !!firstDay && addDays(reviewWeekStart(reviewDay), 6) >= firstDay;
 // Day 1 is the date of the first plan; undefined before first run.
 export const firstDay = (repo: Repository): PlanDate | undefined => repo.plans('0000-01-01', '9999-12-31')[0]?.date;
+
+// F14, F76: the Today bar follows the date Reflect would close [D54]. Between midnight and Fajr with the
+// day before not reflected it is that day's late bar, open until Fajr; after Reflect time it is ready;
+// before, tonight's. Gone once that date is reflected (and so after Fajr, when the date moves on).
+export function reflectBar(now: Date, timeZone: string, fajrOf: (d: PlanDate) => Date, reflected: (d: PlanDate) => boolean, timeOf: (d: PlanDate) => string) {
+  const date = reflectDate(now, timeZone, fajrOf);
+  if (reflected(date)) return undefined;
+  const today = localDate(now, timeZone);
+  if (date !== today) return { date, state: 'late' as const, until: fajrOf(today) };
+  return { date, state: now >= atLocal(date, timeOf(date), timeZone) ? ('ready' as const) : ('tonight' as const) };
+}
 
 // F34 Reflect history [D22]: page `w` reaches back to the Saturday w - 1 weeks before this week's. Pages keep
 // loading by themselves while the list is shorter than the screen plus 300 px and day 1 isn't in yet.

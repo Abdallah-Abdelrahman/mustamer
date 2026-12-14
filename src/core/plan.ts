@@ -44,7 +44,8 @@ export const CLOSED_ERROR = "This day is closed. New tasks go on tomorrow's plan
 
 export type Slot = { start: Date; end: Date };
 // Tomorrow's Highlight: a task already in the plan, or free text / a library activity with a time slot.
-export type HighlightPick = ({ itemId: string } | { title: string; activityId?: string }) & Slot;
+// `timing`: around a prayer, so the slot follows that day's prayer times (D12, F79).
+export type HighlightPick = ({ itemId: string } | { title: string; activityId?: string }) & Slot & { timing?: AroundPrayer };
 
 const MIN = 60_000;
 
@@ -137,7 +138,7 @@ export const plannedOf = (plan: DayPlan, activityId?: string) =>
   activityId ? plan.items.find((i) => i.activityId === activityId && i.outcome === 'pending') : undefined;
 export function setHighlight(plan: DayPlan, ctx: PlanContext, pick: HighlightPick): DayPlan | string {
   if (!startsInDay(ctx, pick.start)) return QIYAM_ERROR;
-  const slot = { plannedStart: pick.start, plannedEnd: pick.end };
+  const slot = { plannedStart: pick.start, plannedEnd: pick.end, timing: pick.timing };
   const items = plan.items.map((i) => (i.isHighlight ? { ...i, isHighlight: false } : i));
   const planned = 'activityId' in pick ? plannedOf(plan, pick.activityId) : undefined;
   if ('itemId' in pick || planned) {
@@ -163,6 +164,15 @@ export function buildPlan(
 
 // Empty means the gold "Pick today's Highlight" slot shows (Reflect was skipped) [D56].
 export const highlightOf = (plan: DayPlan) => plan.items.find((i) => i.isHighlight);
+
+// D24 (F30, F21): the first start from `from` where the candidate overlaps nothing, prefilled so a named
+// Highlight always has a time. Each clash pushes the start to the end of the item it hit.
+export function firstFree(plan: DayPlan, candidate: PlanItem, from: Date): Date {
+  const length = +candidate.plannedEnd! - +candidate.plannedStart!;
+  let start = from;
+  for (let c; (c = resolveClash(plan, { ...candidate, plannedStart: start, plannedEnd: new Date(+start + length) })); ) start = c.with.plannedEnd!;
+  return start;
+}
 
 // Every pair of scheduled items that overlap is flagged, not just ones with the Highlight.
 export function overlaps(plan: DayPlan): Set<string> {

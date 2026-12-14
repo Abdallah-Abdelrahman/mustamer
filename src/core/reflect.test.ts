@@ -1,7 +1,7 @@
-import { atLocal } from './calendar';
+import { atLocal, isFinal } from './calendar';
 import { seedLibrary } from './library';
 import type { DayPlan, PlanItem } from './plan';
-import { finishReflect, historyNeedsPage, next, runningOf, setEnd, pickTomorrowHighlight, qiyamNothing, rateHighlight, setFocus, setReason, startReflect, toggleMove, type ReflectContext, type ReflectDraft } from './reflect';
+import { finishReflect, historyNeedsPage, next, reflectBar, runningOf, setEnd, pickTomorrowHighlight, qiyamNothing, rateHighlight, setFocus, setReason, startReflect, toggleMove, type ReflectContext, type ReflectDraft } from './reflect';
 import { createRepository, memoryRows } from './repository';
 
 const tz = 'Africa/Cairo';
@@ -108,4 +108,18 @@ test('Reflect history fills itself down to day 1 across the Saturday week start,
   expect(historyNeedsPage(today, 1, first, 400, 800)).toBe(true);
   expect(historyNeedsPage(today, 2, first, 500, 800)).toBe(false);
   expect(historyNeedsPage('2026-12-19', 1, first, 2000, 800)).toBe(false); // already taller than the screen
+});
+
+test("at 02:59 on Monday the bar is Sunday's, open until Fajr, and Start reflects Sunday; at Fajr + 1 min it is gone [D54, F76]", () => {
+  const sun = '2026-12-13';
+  const mon = '2026-12-14';
+  const repo = createRepository(memoryRows());
+  repo.savePlan({ date: sun, status: 'built', droppedEntryIds: [], items: [] });
+  const fajrOf = (d: string) => t(d).fajr;
+  const bar = (now: Date) => reflectBar(now, tz, fajrOf, (d) => repo.reflections(d, d).length > 0, () => '21:30');
+  expect(bar(at(mon, '02:59'))).toEqual({ date: sun, state: 'late', until: at(mon, '05:00') });
+  const ctx: ReflectContext = { now: at(mon, '02:59'), timeZone: tz, lib: seedLibrary(), prayersOf: t, weeklyReviewDay: 'fri', firstDay: sun };
+  expect(ok(startReflect(repo, ctx)).date).toBe(sun);
+  expect(bar(at(mon, '05:01'))).toEqual({ date: mon, state: 'tonight' }); // Sunday's bar is gone
+  expect(isFinal(sun, false, at(mon, '05:01'), fajrOf)).toBe(true);
 });

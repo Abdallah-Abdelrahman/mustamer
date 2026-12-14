@@ -85,9 +85,9 @@ describe('64-pending budget', () => {
     const horizon = at(today, '06:00').getTime() + 36 * 3600_000;
     expect(wanted.filter((w) => w.kind === 'headsup' || w.kind === 'nudge').every((w) => w.at.getTime() <= horizon)).toBe(true);
     expect(wanted.filter((w) => w.kind === 'start')).toHaveLength(5 * 8);
-    expect(wanted.filter((w) => w.kind === 'reflect')).toHaveLength(5);
-    // The 15 slots left go to the earliest heads-ups and nudges.
-    expect(wanted.filter((w) => w.kind === 'headsup' || w.kind === 'nudge')).toHaveLength(60 - 45);
+    expect(wanted.filter((w) => w.kind === 'reflect')).toHaveLength(5 + 1); // + tonight's 00:30 "still open" [D54]
+    // The 14 slots left go to the earliest heads-ups and nudges.
+    expect(wanted.filter((w) => w.kind === 'headsup' || w.kind === 'nudge')).toHaveLength(60 - 46);
     expect(wanted.some((w) => w.id === `${today}:07:00:headsup:0`)).toBe(true);
     expect(wanted.some((w) => w.kind === 'headsup' && Object.keys(prayerAt).some((h) => w.id.includes(`:${h}:`)))).toBe(false);
   });
@@ -145,4 +145,14 @@ describe('snooze chain', () => {
     expect(chain(2).every((w) => w.category === 'task')).toBe(true);
     expect(chain(3).map((w) => w.category)).toEqual(['task-final', 'task-final']);
   });
+});
+
+test('an unanswered Reflect gets one more reminder at 00:30, until Fajr; Reflect done removes it [D54, F76]', () => {
+  const sun = '2026-12-13';
+  const late = (w: { id: string }) => w.id === `${sun}:reflect:1`;
+  const evening = planNotifications(input([plan(sun, [])], at(sun, '22:00')));
+  expect(evening.filter(late).map((w) => [w.at.toISOString(), w.title, w.category])).toEqual([
+    [at('2026-12-14', '00:30').toISOString(), "Sunday's Reflect is still open until Fajr", 'reflect-open'],
+  ]);
+  expect(planNotifications({ ...input([plan(sun, [])], at(sun, '22:00')), reflectedDates: [sun] }).some(late)).toBe(false);
 });

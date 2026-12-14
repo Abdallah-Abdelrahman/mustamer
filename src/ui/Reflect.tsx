@@ -7,9 +7,9 @@ import { previewSound } from '../adapters/sounds';
 import { systemClock } from '../adapters/systemClock';
 import { awardBadges, BADGES, loadHistory } from '../core/badges';
 import { closeRunning, prefilledEnd, running } from '../core/actions';
-import { addDays, formatMin, localDate, reflectDate } from '../core/calendar';
-import { liveActivities } from '../core/library';
-import { applySlide, highlightOf, newItem, plannedOf, resolveClash, type PlanItem, type Slot } from '../core/plan';
+import { addDays, atLocal, formatMin, localDate, reflectDate } from '../core/calendar';
+import { liveActivities, startAt } from '../core/library';
+import { applySlide, firstFree, highlightOf, newItem, plannedOf, resolveClash, type PlanItem, type Slot } from '../core/plan';
 import { prayerTimes } from '../core/prayer';
 import {
   addQiyam,
@@ -43,7 +43,7 @@ import { repo } from './db';
 import { hhmm } from './fields';
 import { addMin, Btn, Chip, EmptyState, ErrorText, Group, Kicker, Row, Sheet, SlotPicker, Tag, TimeSheet } from './kit';
 import { C, R, s } from './theme';
-import { ClashNote } from './TaskSheet';
+import { AroundChoice, AroundRow, ClashNote, NO_AROUND, type Around } from './TaskSheet';
 import { dayTitle, HighlightCard, slotOf, WeekStrip } from './Today';
 import { Jar, openDatesNow } from './Week';
 
@@ -89,6 +89,7 @@ const cap = (w: string) => w[0].toUpperCase() + w.slice(1);
 export default function Reflect({ onClose }: { onClose: () => void }) {
   const [draft, setDraft] = useState<ReflectDraft | string>(() => startReflect(repo, reflectCtx()));
   const [error, setError] = useState('');
+  const [blocked, setBlocked] = useState(''); // a step that can't be left yet says why (F30)
   if (typeof draft === 'string')
     return (
       <View style={[s.screen, { flex: 1 }]}>
@@ -138,21 +139,21 @@ export default function Reflect({ onClose }: { onClose: () => void }) {
             <View key={st} style={{ flex: 1, height: 4, borderRadius: 2, backgroundColor: i <= at ? C.purple : C.s2 }} />
           ))}
         </View>
-        <Step draft={draft} ctx={ctx} set={go} />
+        <Step draft={draft} ctx={ctx} set={go} block={setBlocked} />
       </ScrollView>
       <View style={{ paddingHorizontal: 16, paddingBottom: 40, gap: 8 }}>
         <ErrorText>{error}</ErrorText>
         {isLast(draft, ctx) ? (
-          <Btn title="Finish" kind="purple" onPress={finish} />
+          <Btn title="Finish" kind="purple" onPress={() => (blocked ? setError(blocked) : finish())} />
         ) : (
-          <Btn title={draft.step === 'running' ? 'Looks right' : 'Next'} kind="purple" onPress={() => go(next(draft, ctx, repo))} />
+          <Btn title={draft.step === 'running' ? 'Looks right' : 'Next'} kind="purple" onPress={() => (blocked ? setError(blocked) : go(next(draft, ctx, repo)))} />
         )}
       </View>
     </View>
   );
 }
 
-type StepProps = { draft: ReflectDraft; ctx: ReflectContext; set: (r: ReflectDraft | string) => void };
+type StepProps = { draft: ReflectDraft; ctx: ReflectContext; set: (r: ReflectDraft | string) => void; block: (why: string) => void };
 
 function Step(p: StepProps) {
   switch (p.draft.step) {
@@ -439,34 +440,62 @@ function QiyamStep({ draft, set }: StepProps) {
 }
 
 // F30 RF-6: a task from tomorrow's plan or a new one, then a slot (D79). Skippable: Plan picks it tomorrow (F8) [D24].
-function TomorrowStep({ draft, ctx, set }: StepProps) {
+function TomorrowStep({ draft, ctx, set, block }: StepProps) {
   // F30 RF-6: pick from your library (never prayers) or type one, then a slot [D24]. Each pick is applied to
   // tomorrow as it was when the step opened, so changing it replaces the earlier pick.
+  // F30, F79: fixed time or around a prayer (D12); a name prefills Start with the first free slot from 09:00
+  // and is applied right away, so what shows is what is saved.
   const [base] = useState(draft.tomorrow!);
   const current = highlightOf(draft.tomorrow!);
   const library = liveActivities(ctx.lib);
+  const pctx = { date: base.date, lib: ctx.lib, prayers: ctx.prayersOf(base.date), timeZone: ctx.timeZone };
   const [activityId, setActivityId] = useState<string>();
   const [title, setTitle] = useState('');
   const [start, setStart] = useState('');
   const [length, setLength] = useState(60);
-  type Pick = { activityId?: string; title: string; start: string; length: number };
+  const [around, setAround] = useState(NO_AROUND);
+  type Pick = { activityId?: string; title: string; start: string; length: number; around: Around };
   const nameOf = (p: Pick) => library.find((a) => a.id === p.activityId)?.name ?? p.title.trim();
-  const slotFor = (p: Pick) => slotOf(base.date, p.start, addMin(p.start, p.length));
+  const itemOf = (p: Pick) => plannedOf(base, p.activityId) ?? newItem(base.date, ctx.timeZone, { title: nameOf(p) });
+  const slotFor = (p: Pick) => {
+    if (!p.around.on) return p.start ? slotOf(base.date, p.start, addMin(p.start, p.length)) : undefined;
+    const st = startAt(ctx.lib, pctx, p.around.timing, p.length);
+    return { start: st, end: new Date(+st + p.length * 60_000) };
+  };
+  // A name without a time gets the first free slot from 09:00 [D24].
+  const prefilled = (p: Pick): Pick => {
+    if (p.start || p.around.on || !nameOf(p)) return p;
+    const nine = atLocal(base.date, '09:00', ctx.timeZone);
+    const free = firstFree(base, { ...itemOf(p), plannedStart: nine, plannedEnd: new Date(+nine + p.length * 60_000) }, nine);
+    setStart(hhmm(free));
+    return { ...p, start: hhmm(free) };
+  };
   // F72, F73: the overlap check on the slot [D79]; while it shows, nothing is applied until a button is tapped.
   const clashOf = (p: Pick) => {
-    if (!nameOf(p) || !p.start) return undefined;
     const sl = slotFor(p);
-    const candidate = { ...(plannedOf(base, p.activityId) ?? newItem(base.date, ctx.timeZone, { title: nameOf(p) })), plannedStart: sl.start, plannedEnd: sl.end };
+    if (!nameOf(p) || !sl) return undefined;
+    const candidate = { ...itemOf(p), plannedStart: sl.start, plannedEnd: sl.end };
     return { candidate, clash: resolveClash(base, candidate) };
   };
   const apply = (p: Pick, at?: Slot, slide: PlanItem[] = []) => {
-    if (!nameOf(p) || !p.start) return;
-    set(pickTomorrowHighlight({ ...draft, tomorrow: applySlide(base, slide) }, ctx, { title: nameOf(p), activityId: p.activityId, ...(at ?? slotFor(p)) }));
+    const sl = at ?? slotFor(p);
+    if (!nameOf(p) || !sl) return;
+    const timing = p.around.on && !at ? p.around.timing : undefined;
+    set(pickTomorrowHighlight({ ...draft, tomorrow: applySlide(base, slide) }, ctx, { title: nameOf(p), activityId: p.activityId, timing, ...sl }));
   };
-  // Applied as soon as it has a name and a start, unless it overlaps.
-  const change = (p: Pick) => (clashOf(p)?.clash ? set({ ...draft, tomorrow: base }) : apply(p));
-  const state = { activityId, title, start, length };
+  const change = (next: Pick) => {
+    const p = prefilled(next);
+    if (!nameOf(p)) return set({ ...draft, tomorrow: base });
+    return clashOf(p)?.clash ? set({ ...draft, tomorrow: base }) : apply(p);
+  };
+  const state: Pick = { activityId, title, start, length, around };
   const checked = clashOf(state);
+  const missing = !!nameOf(state) && !slotFor(state) ? 'Pick a time for your Highlight' : '';
+  // Next waits until the named Highlight has a time, or the name is cleared (skipping stays allowed).
+  useEffect(() => {
+    block(missing);
+    return () => block('');
+  }, [missing, block]);
   return (
     <>
       {current && <HighlightCard item={current} />}
@@ -497,22 +526,43 @@ function TomorrowStep({ draft, ctx, set }: StepProps) {
         onChangeText={(t) => {
           setTitle(t);
           setActivityId(undefined);
+          change({ ...state, activityId: undefined, title: t });
         }}
-        onEndEditing={() => change({ ...state, activityId: undefined })}
         placeholder="or: what matters most tomorrow?"
         placeholderTextColor={C.muted}
         accessibilityLabel="Tomorrow's Highlight"
       />
+      <AroundChoice
+        value={around}
+        accent={C.purple}
+        onChange={(v) => {
+          setAround(v);
+          change({ ...state, around: v });
+        }}
+      />
       <SlotPicker
-        start={start}
+        start={around.on ? hhmm(slotFor(state)!.start) : start}
         length={length}
         own={library.find((a) => a.id === activityId)?.defaultDurationMin}
         accent={C.purple}
         suggest="09:00"
+        error={missing}
+        day={around.on ? 'tomorrow' : undefined}
+        startRow={
+          around.on ? (
+            <AroundRow
+              value={around}
+              onChange={(v) => {
+                setAround(v);
+                change({ ...state, around: v });
+              }}
+            />
+          ) : undefined
+        }
         onChange={(st, len) => {
-          setStart(st);
+          if (!around.on) setStart(st);
           setLength(len);
-          change({ ...state, start: st, length: len });
+          change({ ...state, start: around.on ? start : st, length: len });
         }}
       />
       {checked?.clash && (
@@ -523,8 +573,10 @@ function TomorrowStep({ draft, ctx, set }: StepProps) {
           suggest="09:00"
           onSave={(at, slide) => apply(state, at, slide)}
           onMove={(v) => {
+            const off = { ...around, on: false };
+            setAround(off);
             setStart(v);
-            change({ ...state, start: v });
+            change({ ...state, around: off, start: v });
           }}
         />
       )}

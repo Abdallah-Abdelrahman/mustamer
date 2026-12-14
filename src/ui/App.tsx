@@ -176,7 +176,8 @@ export default function App() {
   // Tapping the Reflect reminder opens the flow, the review reminder opens Week; also when the tap launched the app.
   useEffect(() => {
     const open = (r: Notifications.NotificationResponse | null) => {
-      if (!r || r.actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER) return;
+      // F76: "Open" on the 00:30 reminder works like a tap [D54].
+      if (!r || (r.actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER && r.actionIdentifier !== 'open')) return;
       const id = r.notification.request.identifier;
       if (/:reflect:\d+$/.test(id)) setReflectOpen(true);
       if (/:review:\d+$/.test(id)) setTab('Week');
