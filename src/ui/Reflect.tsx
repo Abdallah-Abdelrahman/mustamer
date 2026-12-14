@@ -14,9 +14,9 @@ import { prayerTimes } from '../core/prayer';
 import {
   addQiyam,
   celebrated,
+  changeTomorrowHighlight,
   finishReflect,
   firstDay,
-  holdTomorrowHighlight,
   isLast,
   movable,
   next,
@@ -485,7 +485,7 @@ function TomorrowStep({ draft, ctx, set }: StepProps) {
   };
   const change = (next: Pick) => {
     const p = prefilled(next);
-    return !nameOf(p) || !slotFor(p) || clashOf(p)?.clash ? set(holdTomorrowHighlight(draft, base, nameOf(p))) : apply(p);
+    set(changeTomorrowHighlight(draft, ctx, base, { title: nameOf(p), activityId: p.activityId, timing: p.around.on ? p.around.timing : undefined, slot: slotFor(p) }));
   };
   const state: Pick = { activityId, title, start, length, around };
   const checked = clashOf(state);

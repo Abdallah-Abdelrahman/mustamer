@@ -177,6 +177,11 @@ export function highlightStart(plan: DayPlan, candidate: PlanItem, now: Date, ti
   return +start + length <= +dayCutoff(plan.date, timeZone) ? start : undefined;
 }
 
+// D24, D79 (F30, F21): a named Highlight is saved only with a slot that overlaps nothing; an empty name passes.
+export const HIGHLIGHT_TIME_ERROR = 'Pick a time for your Highlight';
+export const highlightTimeError = (plan: DayPlan, title: string, candidate?: PlanItem): string | null =>
+  title.trim() && (!candidate || resolveClash(plan, candidate)) ? HIGHLIGHT_TIME_ERROR : null;
+
 // Every pair of scheduled items that overlap is flagged, not just ones with the Highlight.
 export function overlaps(plan: DayPlan): Set<string> {
   const timed = plan.items.filter((i) => i.plannedStart && i.plannedEnd && !i.unscheduled);

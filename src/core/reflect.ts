@@ -1,8 +1,8 @@
 import { closeRunning, missPending, prefilledEnd, qiyamEntry, running, settle } from './actions';
 import { addDays, atLocal, dayCutoff, localDate, reflectDate, weekday, weekStart, type PlanDate, type Weekday } from './calendar';
 import type { Library } from './library';
-import { buildPlan, highlightOf, setHighlight, type DayPlan, type HighlightPick, type PlanContext } from './plan';
-import type { PrayerTimes } from './prayer';
+import { buildPlan, HIGHLIGHT_TIME_ERROR, highlightOf, highlightTimeError, newItem, plannedOf, setHighlight, type DayPlan, type HighlightPick, type PlanContext, type Slot } from './plan';
+import type { AroundPrayer, PrayerTimes } from './prayer';
 import type { BadgeAward, QiyamEntry, Repository } from './repository';
 
 // Story 46 order [D21]. Steps with nothing to show are passed over; 'skipped' always shows (F60 when empty).
@@ -144,10 +144,16 @@ export function pickTomorrowHighlight(d: ReflectDraft, ctx: ReflectContext, pick
   return typeof tomorrow === 'string' ? tomorrow : { ...d, tomorrow, heldHighlight: undefined };
 }
 
-// D24, D79 (F30, F79): a named Highlight with no slot, or with an overlap still open, saves nothing and holds
-// Next and Finish; tomorrow stays as the step opened it (`base`). An empty name skips.
-export const HIGHLIGHT_TIME_ERROR = 'Pick a time for your Highlight';
-export const holdTomorrowHighlight = (d: ReflectDraft, base: DayPlan, title: string): ReflectDraft => ({ ...d, tomorrow: base, heldHighlight: title.trim() || undefined });
+// D24, D79 (F30, F79): each pick applies to `base`, tomorrow as the step opened it. A name with no slot, or whose
+// slot overlaps, saves nothing and holds Next and Finish; an empty name skips.
+export type TomorrowPick = { title: string; activityId?: string; timing?: AroundPrayer; slot?: Slot };
+export function changeTomorrowHighlight(d: ReflectDraft, ctx: ReflectContext, base: DayPlan, pick: TomorrowPick): ReflectDraft | string {
+  const { slot, ...rest } = pick;
+  const held = { ...d, tomorrow: base, heldHighlight: pick.title.trim() || undefined };
+  const item = plannedOf(base, pick.activityId) ?? newItem(base.date, ctx.timeZone, { title: pick.title });
+  const candidate = slot && { ...item, plannedStart: slot.start, plannedEnd: slot.end };
+  return !slot || !held.heldHighlight || highlightTimeError(base, pick.title, candidate) ? held : pickTomorrowHighlight(held, ctx, { ...rest, ...slot });
+}
 
 // Step 7 covers the most recent Saturday-to-Friday week, or this week when run on Friday [D22, D35].
 export const reviewWeekStart = (reviewDay: PlanDate): PlanDate =>

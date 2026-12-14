@@ -5,9 +5,8 @@ import { Text, TextInput, View } from 'react-native';
 import { applyEvent } from '../core/actions';
 import { addDays, formatMin, weekday, type PlanDate } from '../core/calendar';
 import { liveActivities, saveOneOff, startAt } from '../core/library';
-import { addMoved, addTask, applySlide, editTask, highlightStart, newItem, plannedOf, removeTask, resolveClash, setHighlight, type Clash, type DayPlan, type PlanContext, type PlanItem, type Slot } from '../core/plan';
+import { addMoved, addTask, applySlide, editTask, HIGHLIGHT_TIME_ERROR, highlightStart, highlightTimeError, newItem, plannedOf, removeTask, resolveClash, setHighlight, type Clash, type DayPlan, type PlanContext, type PlanItem, type Slot } from '../core/plan';
 import { aroundText, isBefore, type AroundPrayer, type Prayer } from '../core/prayer';
-import { HIGHLIGHT_TIME_ERROR } from '../core/reflect';
 import { BUILTIN_SOUNDS } from '../core/sounds';
 import { repo } from './db';
 import { DAY_NAMES, hhmm, PRAYERS } from './fields';
@@ -385,7 +384,13 @@ export function HighlightSheet({ day, ctx, close }: { day: Day; ctx: PlanContext
         </View>
       }
       onCancel={close}
-      action={{ label: 'Set', onPress: () => (clash ? setError(HIGHLIGHT_TIME_ERROR) : submit()) }}
+      action={{
+        label: 'Set',
+        onPress: () => {
+          const err = highlightTimeError(plan, name, candidate);
+          return err ? setError(err) : submit();
+        },
+      }}
     >
       {library.length > 0 && (
         <>
