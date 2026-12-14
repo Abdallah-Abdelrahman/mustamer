@@ -1,7 +1,7 @@
 import { atLocal, isFinal } from './calendar';
 import { seedLibrary } from './library';
-import type { DayPlan, PlanItem } from './plan';
-import { finishReflect, historyNeedsPage, next, reflectBar, runningOf, setEnd, pickTomorrowHighlight, qiyamNothing, rateHighlight, setFocus, setReason, startReflect, toggleMove, type ReflectContext, type ReflectDraft } from './reflect';
+import { resolveClash, type DayPlan, type PlanItem } from './plan';
+import { finishReflect, historyNeedsPage, holdTomorrowHighlight, next, reflectBar, runningOf, setEnd, pickTomorrowHighlight, qiyamNothing, rateHighlight, setFocus, setReason, startReflect, toggleMove, type ReflectContext, type ReflectDraft } from './reflect';
 import { createRepository, memoryRows } from './repository';
 
 const tz = 'Africa/Cairo';
@@ -48,6 +48,14 @@ test('a Reflect after midnight counts for the day before and sets up the next da
   d = ok(next(setFocus(d, 4), ctx, repo));
   d = ok(next(qiyamNothing(d), ctx, repo));
   expect(d.step).toBe('tomorrow');
+  // D24, D79: a name with no slot, or with its overlap warning still open, holds Next; an empty name skips.
+  const base = d.tomorrow!;
+  expect(next(holdTomorrowHighlight(d, base, 'Ship T8'), ctx, repo)).toBe('Pick a time for your Highlight'); // no slot
+  const onFajr = { ...item('Ship T8', '05:00'), planDate: sat, plannedStart: at(sat, '05:00'), plannedEnd: at(sat, '06:00') };
+  expect(resolveClash(base, onFajr)?.with.title).toBe('Fajr'); // the overlap warning is open: still held
+  expect(next(holdTomorrowHighlight(d, base, 'Ship T8'), ctx, repo)).toBe('Pick a time for your Highlight');
+  expect(typeof next(holdTomorrowHighlight(d, base, ' '), ctx, repo)).toBe('object');
+  d = holdTomorrowHighlight(d, base, 'Ship T8'); // a free slot then saves it and lets Next through
   d = ok(pickTomorrowHighlight(d, ctx, { title: 'Ship T8', start: at(sat, '09:00'), end: at(sat, '10:00') }));
   d = ok(next(d, ctx, repo));
   expect(d.step).toBe('review'); // the reflected date is Friday, the review day
@@ -116,7 +124,7 @@ test("at 02:59 on Monday the bar is Sunday's, open until Fajr, and Start reflect
   const repo = createRepository(memoryRows());
   repo.savePlan({ date: sun, status: 'built', droppedEntryIds: [], items: [] });
   const fajrOf = (d: string) => t(d).fajr;
-  const bar = (now: Date) => reflectBar(now, tz, fajrOf, (d) => repo.reflections(d, d).length > 0, () => '21:30');
+  const bar = (now: Date) => reflectBar(now, tz, fajrOf, (d) => repo.reflections(d, d).length > 0, { reflectTime: '21:30' });
   expect(bar(at(mon, '02:59'))).toEqual({ date: sun, state: 'late', until: at(mon, '05:00') });
   const ctx: ReflectContext = { now: at(mon, '02:59'), timeZone: tz, lib: seedLibrary(), prayersOf: t, weeklyReviewDay: 'fri', firstDay: sun };
   expect(ok(startReflect(repo, ctx)).date).toBe(sun);

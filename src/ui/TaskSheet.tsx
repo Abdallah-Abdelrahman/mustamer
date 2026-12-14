@@ -3,10 +3,11 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 import { useState } from 'react';
 import { Text, TextInput, View } from 'react-native';
 import { applyEvent } from '../core/actions';
-import { addDays, atLocal, formatMin, weekday, type PlanDate } from '../core/calendar';
+import { addDays, formatMin, weekday, type PlanDate } from '../core/calendar';
 import { liveActivities, saveOneOff, startAt } from '../core/library';
-import { addMoved, addTask, applySlide, editTask, firstFree, newItem, plannedOf, removeTask, resolveClash, setHighlight, type Clash, type DayPlan, type PlanContext, type PlanItem, type Slot } from '../core/plan';
+import { addMoved, addTask, applySlide, editTask, highlightStart, newItem, plannedOf, removeTask, resolveClash, setHighlight, type Clash, type DayPlan, type PlanContext, type PlanItem, type Slot } from '../core/plan';
 import { aroundText, isBefore, type AroundPrayer, type Prayer } from '../core/prayer';
+import { HIGHLIGHT_TIME_ERROR } from '../core/reflect';
 import { BUILTIN_SOUNDS } from '../core/sounds';
 import { repo } from './db';
 import { DAY_NAMES, hhmm, PRAYERS } from './fields';
@@ -267,7 +268,7 @@ export function AroundChoice({ value, onChange, accent }: { value: Around; onCha
     </>
   );
 }
-// The Starts or Ends row that replaces the start wheel, with its offset wheel.
+// F79, F21: the Starts or Ends row that replaces the start wheel, with its offset wheel.
 export function AroundRow({ value, onChange }: { value: Around; onChange: (v: Around) => void }) {
   const [open, setOpen] = useState(false);
   const t = value.timing;
@@ -340,7 +341,7 @@ export function ClashNote({ plan, candidate, clash, suggest, onSave, onMove }: {
 // F21 SH-5: pick from your library (never prayers) or type one, then a time slot. Today's fallback when Reflect
 // was skipped [S81, D24, D56]. A pick takes the activity's length; if it is already planned today, that item moves.
 // F21: fixed time or around a prayer (D12); a name prefills Start with the first free slot, so Set always has a time.
-// F72, F73: the overlap check before Set [D79].
+// F72, F73: the overlap check before Set [D79]; while it shows, Set is held with "Pick a time".
 export function HighlightSheet({ day, ctx, close }: { day: Day; ctx: PlanContext; close: () => void }) {
   const { plan, date, today } = day;
   const library = liveActivities(ctx.lib);
@@ -360,17 +361,15 @@ export function HighlightSheet({ day, ctx, close }: { day: Day; ctx: PlanContext
   // The first free slot from 09:00 (or from now, later today) for a Highlight of `len` minutes [D24].
   const prefill = (id: string | undefined, label: string, len: number) => {
     if (start || around.on || !label) return;
-    const nine = atLocal(date, '09:00', ctx.timeZone);
-    const soon = nextMinute();
-    const from = date === today && soon > nine ? soon : nine;
-    const c = { ...(plannedOf(plan, id) ?? newItem(date, ctx.timeZone, { title: label })), plannedStart: from, plannedEnd: new Date(+from + len * MIN) };
-    setStart(hhmm(firstFree(plan, c, from)));
+    const now = new Date();
+    const free = highlightStart(plan, { ...(plannedOf(plan, id) ?? newItem(date, ctx.timeZone, { title: label })), plannedStart: now, plannedEnd: new Date(+now + len * MIN) }, now, ctx.timeZone);
+    if (free) setStart(hhmm(free));
   };
 
   const submit = (at?: Slot, slide: PlanItem[] = []) => {
     if (!name) return setError('Pick one or type one.');
     const sl = at ?? slot;
-    if (!sl) return setError('Pick a time for your Highlight');
+    if (!sl) return setError(HIGHLIGHT_TIME_ERROR);
     const timing = around.on && !at ? around.timing : undefined;
     const err = day.save(setHighlight(applySlide(plan, slide), ctx, { title: name, activityId, timing, ...sl }));
     if (err) setError(err);
@@ -386,7 +385,7 @@ export function HighlightSheet({ day, ctx, close }: { day: Day; ctx: PlanContext
         </View>
       }
       onCancel={close}
-      action={clash ? undefined : { label: 'Set', onPress: () => submit() }}
+      action={{ label: 'Set', onPress: () => (clash ? setError(HIGHLIGHT_TIME_ERROR) : submit()) }}
     >
       {library.length > 0 && (
         <>

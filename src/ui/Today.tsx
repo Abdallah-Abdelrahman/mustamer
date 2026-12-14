@@ -6,7 +6,7 @@ import { refresh } from '../adapters/refresh';
 import { systemClock } from '../adapters/systemClock';
 import { applyEvent, dueState } from '../core/actions';
 import { highlightStreak, loadHistory, reflectStreak } from '../core/badges';
-import { reflectBar } from '../core/reflect';
+import { reflectBar, reflectTimeOf } from '../core/reflect';
 import { addDays, atLocal, formatMin, isFinal, localDate, WEEKDAYS, weekday, weekStart, type PlanDate } from '../core/calendar';
 import { highlightOf, overlaps, syncTemplate, type DayPlan, type PlanContext, type PlanItem } from '../core/plan';
 import { prayerTimes } from '../core/prayer';
@@ -135,11 +135,10 @@ function ReflectBar({ now, onReflect, onChange }: { now: Date; onReflect: () => 
   const [editing, setEditing] = useState(false);
   const st = repo.settings()!;
   const tz = systemClock.timeZone;
-  const timeOf = (d: PlanDate) => (st.reflectOverride?.date === d ? st.reflectOverride.time : st.reflectTime);
-  const bar = reflectBar(now, tz, (d) => prayerTimes(d, st.coordinates, st.prayerMethod).fajr, (d) => repo.reflections(d, d).length > 0, timeOf);
+  const bar = reflectBar(now, tz, (d) => prayerTimes(d, st.coordinates, st.prayerMethod).fajr, (d) => repo.reflections(d, d).length > 0, st);
   if (!bar) return null;
   const { date } = bar;
-  const time = timeOf(date);
+  const time = reflectTimeOf(date, st);
   return (
     <View style={{ backgroundColor: C.purple_dim, borderWidth: 1, borderColor: C.purple, borderRadius: R.card, padding: 12, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
       <View style={{ flex: 1, gap: 2 }}>
