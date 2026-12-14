@@ -3,10 +3,10 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 import { useState } from 'react';
 import { Text, TextInput, View } from 'react-native';
 import { applyEvent } from '../core/actions';
-import { addDays, formatMin, weekday, type PlanDate } from '../core/calendar';
+import { addDays, atLocal, formatMin, weekday, type PlanDate } from '../core/calendar';
 import { liveActivities, saveOneOff, startAt } from '../core/library';
-import { addMoved, addTask, applySlide, editTask, newItem, plannedOf, removeTask, resolveClash, setHighlight, type Clash, type DayPlan, type PlanContext, type PlanItem, type Slot } from '../core/plan';
-import { aroundText, isBefore, type Prayer } from '../core/prayer';
+import { addMoved, addTask, applySlide, editTask, firstFree, newItem, plannedOf, removeTask, resolveClash, setHighlight, type Clash, type DayPlan, type PlanContext, type PlanItem, type Slot } from '../core/plan';
+import { aroundText, isBefore, type AroundPrayer, type Prayer } from '../core/prayer';
 import { BUILTIN_SOUNDS } from '../core/sounds';
 import { repo } from './db';
 import { DAY_NAMES, hhmm, PRAYERS } from './fields';
@@ -18,9 +18,10 @@ const MIN = 60_000;
 const minutesOf = (i?: PlanItem) => (i?.plannedStart && i.plannedEnd ? Math.round((+i.plannedEnd - +i.plannedStart) / MIN) : undefined);
 
 // D79: the next free minute, rounded up to the next whole minute.
+const nextMinute = () => new Date(Math.ceil(Date.now() / MIN) * MIN);
 const nextFree = (plan: DayPlan, date: PlanDate, today: PlanDate, skipId?: string) =>
   nextFreeSlot(
-    date === today ? hhmm(new Date(Math.ceil(Date.now() / MIN) * MIN)) : '09:00',
+    date === today ? hhmm(nextMinute()) : '09:00',
     plan.items.filter((x) => x.plannedStart && x.id !== skipId).map((x) => [hhmm(x.plannedStart!), hhmm(x.plannedEnd!)]),
   );
 
@@ -249,6 +250,45 @@ function OffsetSheet({ value, before, onCancel, onDone }: { value: number; befor
   );
 }
 
+// F79, F21: Fixed time or Around a prayer for the Highlight, the same D12 rules as a task (F67, F71).
+export type Around = { on: boolean; timing: AroundPrayer };
+export const NO_AROUND: Around = { on: false, timing: { prayer: 'maghrib', offsetMin: 0 } };
+export function AroundChoice({ value, onChange, accent }: { value: Around; onChange: (v: Around) => void; accent?: string }) {
+  return (
+    <>
+      <Segmented options={['Fixed time', 'Around a prayer'] as const} value={value.on ? 'Around a prayer' : 'Fixed time'} onChange={(v) => onChange({ ...value, on: v === 'Around a prayer' })} />
+      {value.on && (
+        <View style={s.row}>
+          {PRAYERS.map(([p, name]) => (
+            <Chip key={p} label={name} color={accent} on={value.timing.prayer === p} onPress={() => onChange({ ...value, timing: { ...value.timing, prayer: p } })} />
+          ))}
+        </View>
+      )}
+    </>
+  );
+}
+// The Starts or Ends row that replaces the start wheel, with its offset wheel.
+export function AroundRow({ value, onChange }: { value: Around; onChange: (v: Around) => void }) {
+  const [open, setOpen] = useState(false);
+  const t = value.timing;
+  return (
+    <>
+      <Row label={isBefore(t) ? 'Ends' : 'Starts'} value={offsetText(t)} valueColor={C.gold} onPress={() => setOpen(true)} />
+      {open && (
+        <OffsetSheet
+          value={Math.abs(t.offsetMin)}
+          before={isBefore(t)}
+          onCancel={() => setOpen(false)}
+          onDone={(m, b) => {
+            setOpen(false);
+            onChange({ ...value, timing: { prayer: t.prayer, offsetMin: m, before: b || undefined } });
+          }}
+        />
+      )}
+    </>
+  );
+}
+
 // F72, F73: shown under the summary line as soon as the picked time overlaps; its buttons replace Save [D79].
 // A task: Slide (when it can), Pick another time, Keep both. A prayer is fixed: after it ends, before the adhan, or pick.
 export function ClashNote({ plan, candidate, clash, suggest, onSave, onMove }: { plan: DayPlan; candidate: PlanItem; clash: Clash; suggest: string; onSave: (at?: Slot, slide?: PlanItem[]) => void; onMove: (start: string) => void }) {
@@ -299,6 +339,7 @@ export function ClashNote({ plan, candidate, clash, suggest, onSave, onMove }: {
 
 // F21 SH-5: pick from your library (never prayers) or type one, then a time slot. Today's fallback when Reflect
 // was skipped [S81, D24, D56]. A pick takes the activity's length; if it is already planned today, that item moves.
+// F21: fixed time or around a prayer (D12); a name prefills Start with the first free slot, so Set always has a time.
 // F72, F73: the overlap check before Set [D79].
 export function HighlightSheet({ day, ctx, close }: { day: Day; ctx: PlanContext; close: () => void }) {
   const { plan, date, today } = day;
@@ -308,18 +349,30 @@ export function HighlightSheet({ day, ctx, close }: { day: Day; ctx: PlanContext
   const [start, setStart] = useState('');
   const [length, setLength] = useState(60);
   const [error, setError] = useState('');
+  const [around, setAround] = useState(NO_AROUND);
 
   const name = library.find((a) => a.id === activityId)?.name ?? title.trim();
   const picked = plannedOf(plan, activityId);
-  const slot = start ? slotOf(date, start, addMin(start, length)) : undefined;
+  const prayerStart = startAt(ctx.lib, ctx, around.timing, length);
+  const slot = around.on ? { start: prayerStart, end: new Date(+prayerStart + length * MIN) } : start ? slotOf(date, start, addMin(start, length)) : undefined;
   const candidate = slot && { ...(picked ?? newItem(date, ctx.timeZone, { title: name })), plannedStart: slot.start, plannedEnd: slot.end };
   const clash = candidate && resolveClash(plan, candidate);
+  // The first free slot from 09:00 (or from now, later today) for a Highlight of `len` minutes [D24].
+  const prefill = (id: string | undefined, label: string, len: number) => {
+    if (start || around.on || !label) return;
+    const nine = atLocal(date, '09:00', ctx.timeZone);
+    const soon = nextMinute();
+    const from = date === today && soon > nine ? soon : nine;
+    const c = { ...(plannedOf(plan, id) ?? newItem(date, ctx.timeZone, { title: label })), plannedStart: from, plannedEnd: new Date(+from + len * MIN) };
+    setStart(hhmm(firstFree(plan, c, from)));
+  };
 
   const submit = (at?: Slot, slide: PlanItem[] = []) => {
     if (!name) return setError('Pick one or type one.');
     const sl = at ?? slot;
-    if (!sl) return setError('Set a start time.');
-    const err = day.save(setHighlight(applySlide(plan, slide), ctx, { title: name, activityId, ...sl }));
+    if (!sl) return setError('Pick a time for your Highlight');
+    const timing = around.on && !at ? around.timing : undefined;
+    const err = day.save(setHighlight(applySlide(plan, slide), ctx, { title: name, activityId, timing, ...sl }));
     if (err) setError(err);
     else close();
   };
@@ -349,6 +402,7 @@ export function HighlightSheet({ day, ctx, close }: { day: Day; ctx: PlanContext
                   setTitle('');
                   setLength(a.defaultDurationMin);
                   setError('');
+                  prefill(a.id, a.name, a.defaultDurationMin);
                 }}
               />
             ))}
@@ -362,19 +416,23 @@ export function HighlightSheet({ day, ctx, close }: { day: Day; ctx: PlanContext
           setTitle(t);
           setActivityId(undefined);
           setError('');
+          prefill(undefined, t.trim(), length);
         }}
         placeholder="or: what matters most today?"
         placeholderTextColor={C.muted}
         accessibilityLabel="Highlight title"
       />
+      <AroundChoice value={around} onChange={setAround} />
       <SlotPicker
-        start={start}
+        start={around.on ? hhmm(prayerStart) : start}
         length={length}
         own={library.find((a) => a.id === activityId)?.defaultDurationMin}
         suggest={nextFree(plan, date, today, picked?.id)}
         error={error}
+        day={around.on ? (date === today ? 'today' : 'tomorrow') : undefined}
+        startRow={around.on ? <AroundRow value={around} onChange={setAround} /> : undefined}
         onChange={(st, len) => {
-          setStart(st);
+          if (!around.on) setStart(st);
           setLength(len);
           setError('');
         }}
@@ -387,6 +445,7 @@ export function HighlightSheet({ day, ctx, close }: { day: Day; ctx: PlanContext
           suggest={nextFree(plan, date, today, picked?.id)}
           onSave={submit}
           onMove={(v) => {
+            setAround({ ...around, on: false });
             setStart(v);
             setError('');
           }}

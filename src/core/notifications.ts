@@ -9,7 +9,7 @@ export type NotificationKind = 'headsup' | 'start' | 'nudge' | 'snooze' | 'end' 
 
 // Categories are registered natively (T1): `task` = Start / Snooze 10 min / Skip, `task-final` = no Snooze,
 // `task-end` = Done / Still going, `task-end-final` = Done only [D50, F65].
-export type Category = 'task' | 'task-final' | 'task-end' | 'task-end-final' | 'reflect';
+export type Category = 'task' | 'task-final' | 'task-end' | 'task-end-final' | 'reflect' | 'reflect-open';
 
 export type WantedNotification = {
   id: string; // `{planItemId}:{kind}:{n}`, n = snoozes so far; reminders use the plan date as the id
@@ -121,8 +121,14 @@ function reminders(input: PlannerInput): WantedNotification[] {
     const time = input.reflectOverride?.date === p.date ? input.reflectOverride.time : input.reflectTime;
     let reflectAt = atLocal(p.date, time, tz);
     if (reflectAt < input.fajrOf(p.date)) reflectAt = atLocal(addDays(p.date, 1), time, tz);
-    if (!input.reflectedDates.includes(p.date))
+    if (!input.reflectedDates.includes(p.date)) {
       out.push({ id: `${p.date}:reflect:0`, kind: 'reflect', at: reflectAt, title: 'Time to reflect', body: "2 min to close today and pick tomorrow's Highlight.", soundId: sounds.reflect, category: 'reflect' });
+      // F76: one more at 00:30 while the date is still open until Fajr; Reflect done removes both [D54].
+      // Only within the heads-up horizon (tonight's), so far nights don't take budget slots [D17].
+      const late = atLocal(addDays(p.date, 1), '00:30', tz);
+      if (late > reflectAt && late < input.fajrOf(addDays(p.date, 1)) && late.getTime() <= input.now.getTime() + EXTRAS_HOURS * 3600_000)
+        out.push({ id: `${p.date}:reflect:1`, kind: 'reflect', at: late, title: `${fmt(atLocal(p.date, '12:00', tz), tz, 'cccc')}'s Reflect is still open until Fajr`, body: "Close the day and pick tomorrow's Highlight.", soundId: sounds.reflect, category: 'reflect-open' });
+    }
     // The review normally runs as Reflect's last step; it gets its own reminder only at a different time [D35].
     if (weekday(p.date) === input.weeklyReviewDay && !input.reviewedDates.includes(p.date) && reviewCounts(p.date, input.firstDay)) {
       const reviewAt = atLocal(p.date, input.weeklyReviewTime, tz);

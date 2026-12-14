@@ -6,6 +6,7 @@ import { refresh } from '../adapters/refresh';
 import { systemClock } from '../adapters/systemClock';
 import { applyEvent, dueState } from '../core/actions';
 import { highlightStreak, loadHistory, reflectStreak } from '../core/badges';
+import { reflectBar } from '../core/reflect';
 import { addDays, atLocal, formatMin, isFinal, localDate, WEEKDAYS, weekday, weekStart, type PlanDate } from '../core/calendar';
 import { highlightOf, overlaps, syncTemplate, type DayPlan, type PlanContext, type PlanItem } from '../core/plan';
 import { prayerTimes } from '../core/prayer';
@@ -84,7 +85,7 @@ export default function Today({ edge, onMenu, onReflect, onTemplates }: { edge: 
           <Segmented options={['Today', 'Tomorrow'] as const} value="Tomorrow" onChange={(v) => v === 'Today' && setDate(today)} />
         ) : (
           <>
-            <ReflectBar today={today} now={now} onReflect={onReflect} onChange={() => bump((n) => n + 1)} />
+            <ReflectBar now={now} onReflect={onReflect} onChange={() => bump((n) => n + 1)} />
             <WeekStrip today={today} now={now} onTomorrow={() => setDate(addDays(today, 1))} />
             <Segmented
               options={TABS}
@@ -129,25 +130,35 @@ export default function Today({ edge, onMenu, onReflect, onTemplates }: { edge: 
 
 // F14 TD-8: the purple Reflect bar; "change" moves tonight's time only (F19 SH-3) [D10].
 // Before Reflect time it still shows, so Reflect early and tonight's time stay reachable.
-function ReflectBar({ today, now, onReflect, onChange }: { today: PlanDate; now: Date; onReflect: () => void; onChange: () => void }) {
+// F76 TD-8b: it follows the date Reflect would close; after midnight that is the day before, open until Fajr [D54].
+function ReflectBar({ now, onReflect, onChange }: { now: Date; onReflect: () => void; onChange: () => void }) {
   const [editing, setEditing] = useState(false);
   const st = repo.settings()!;
-  const time = st.reflectOverride?.date === today ? st.reflectOverride.time : st.reflectTime;
-  if (repo.reflections(today, today).length > 0) return null;
-  const ready = now >= atLocal(today, time, systemClock.timeZone);
+  const tz = systemClock.timeZone;
+  const timeOf = (d: PlanDate) => (st.reflectOverride?.date === d ? st.reflectOverride.time : st.reflectTime);
+  const bar = reflectBar(now, tz, (d) => prayerTimes(d, st.coordinates, st.prayerMethod).fajr, (d) => repo.reflections(d, d).length > 0, timeOf);
+  if (!bar) return null;
+  const { date } = bar;
+  const time = timeOf(date);
   return (
     <View style={{ backgroundColor: C.purple_dim, borderWidth: 1, borderColor: C.purple, borderRadius: R.card, padding: 12, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
       <View style={{ flex: 1, gap: 2 }}>
         <View style={s.row}>
           <Moon size={16} color={C.purple} />
-          <Text style={[s.headline, { color: C.purple, fontSize: 15 }]}>{ready ? 'Reflect is ready' : "Tonight's Reflect"}</Text>
-        </View>
-        <Text style={[s.caption, { color: C.text }]}>
-          Tonight at {time} ·{' '}
-          <Text accessibilityRole="button" onPress={() => setEditing(true)} style={{ textDecorationLine: 'underline', color: C.purple }}>
-            change
+          <Text style={[s.headline, { color: C.purple, fontSize: 15 }]}>
+            {bar.state === 'late' ? `${DAY_NAMES[weekday(date)]}'s Reflect` : bar.state === 'ready' ? 'Reflect is ready' : "Tonight's Reflect"}
           </Text>
-        </Text>
+        </View>
+        {bar.state === 'late' ? (
+          <Text style={[s.caption, { color: C.text }]}>Still open until Fajr at {hhmm(bar.until!)}</Text>
+        ) : (
+          <Text style={[s.caption, { color: C.text }]}>
+            Tonight at {time} ·{' '}
+            <Text accessibilityRole="button" onPress={() => setEditing(true)} style={{ textDecorationLine: 'underline', color: C.purple }}>
+              change
+            </Text>
+          </Text>
+        )}
       </View>
       <Btn small kind="purple" title="Start" onPress={onReflect} style={{ alignSelf: 'center' }} />
       {editing && (
@@ -160,7 +171,7 @@ function ReflectBar({ today, now, onReflect, onChange }: { today: PlanDate; now:
           onCancel={() => setEditing(false)}
           onDone={(t) => {
             setEditing(false);
-            repo.saveSettings({ ...repo.settings()!, reflectOverride: { date: today, time: t } });
+            repo.saveSettings({ ...repo.settings()!, reflectOverride: { date, time: t } });
             refresh(repo);
             onChange();
           }}
