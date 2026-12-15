@@ -124,7 +124,8 @@ type Series = { label: string; values: (number | null)[]; color: string; dashed?
 
 // F80, F82, F83: one week, one value per day. A thin gridline on every unit and every day, so the cells can be
 // counted; y labels only at `label`'s steps. Planned grey, done shaded, on time dashed. Never a running total.
-// A tapped day is focused: dashed guide, ringed points, its letter in a pill. Day columns are at least 44pt.
+// A tapped day is focused: dashed guide, ringed points, its letter in a pill. The chart spans the card's
+// full width (card padding 16), so each day column is at least 44pt on a 375pt phone: (343 - 34) / 7.
 function DayChart({ series, max, unit, label, yTitle, today, ws, xTitle, focus, onDay }: { series: Series[]; max: number; unit: number; label: (v: number) => string; yTitle: string; today: PlanDate; ws: PlanDate; xTitle: string; focus?: number; onDay: (i: number) => void }) {
   const [W, setW] = useState(0);
   const [L, T, B, H] = [34, 12, 158, 204];
@@ -135,7 +136,7 @@ function DayChart({ series, max, unit, label, yTitle, today, ws, xTitle, focus, 
   const now = [0, 1, 2, 3, 4, 5, 6].findIndex((i) => addDays(ws, i) === today);
   const line = (v: (number | null)[], r: number[]) => r.map((i, n) => `${n ? 'L' : 'M'}${x(i)},${y(v[i]!)}`).join(' ');
   return (
-    <View style={{ marginHorizontal: -12, gap: 8 }}>
+    <View style={{ marginHorizontal: -16, gap: 8 }}>
       <View style={{ height: H }} onLayout={(e) => setW(e.nativeEvent.layout.width)}>
         {W > 0 && (
           <Svg width={W} height={H}>
@@ -287,7 +288,7 @@ export function KpiScreen({ id, k, ws, today, back }: { id: KpiId; k: WeekKpis; 
                 </View>
               ))
             ) : (
-              <Text style={[s.body, { color: C.muted }]}>All on time</Text>
+              (id === 'tasks' || id === 'prayers') && <Text style={[s.body, { color: C.muted }]}>All on time</Text>
             )}
           </>
         )}

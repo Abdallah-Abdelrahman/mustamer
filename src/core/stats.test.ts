@@ -108,4 +108,23 @@ describe('weekly KPIs [D22]', () => {
     expect(rows(2, 'highlight')).toEqual({ value: 'partly', rows: [{ title: 'Write', text: '09:00 · partly' }] });
     expect(rows(1, 'tasks')).toBeUndefined(); // a rest day is a gap
   });
+
+  test('done with no recorded start is not on time, and the tapped day lists it [F80, F83]', () => {
+    const d = day(4);
+    const noStart = { outcome: 'done' as const };
+    const p = plan(d, [item(d, 'Fajr', '05:00', { activityId: 'prayer-fajr', ...noStart }), item(d, 'Write', '09:00', { isHighlight: true, ...noStart })]);
+    const w = weekKpis(input({ until: d, plans: [p] }));
+    expect(w.days[4].tasks).toEqual({ planned: 1, done: 1, onTime: 0 });
+    expect(w.days[4].prayers).toEqual({ planned: 1, done: 1, onTime: 0 });
+    expect(dayDetail(w.days[4], 'tasks', tz)!.rows).toEqual([{ title: 'Write', text: '09:00 · done, start not recorded' }]);
+    expect(dayDetail(w.days[4], 'prayers', tz)!.rows).toEqual([{ title: 'Fajr', text: '05:00 · done, start not recorded' }]);
+  });
+
+  test("the Highlight's Last week leaves out the same open weekdays [F34]", () => {
+    // Today is Mon (open); every other day, this week and last, is reflected with its Highlight done.
+    const hl = (d: string) => plan(d, [done(d, 'Write', '09:00', 0, { isHighlight: true })]);
+    const all = [-7, -6, -5, 0, 1, 2].map((n) => hl(day(n)));
+    const w = weekKpis(input({ until: day(2), openDates: [day(2)], plans: all }));
+    expect([w.highlight.value, w.highlight.last]).toEqual(['2 of 2 days', 'Last week 2 of 2']);
+  });
 });

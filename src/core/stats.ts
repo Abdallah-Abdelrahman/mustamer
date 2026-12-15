@@ -105,10 +105,9 @@ export type KpiInput = {
 const ON_TIME_MIN = 5; // "on time": started no more than 5 min late [D61]
 const lateMin = (i: PlanItem) => (i.actualStart && i.plannedStart ? Math.round((+i.actualStart - +i.plannedStart) / MIN) : undefined);
 const isPrayer = (i: PlanItem) => !!i.activityId?.startsWith('prayer-');
-const count = (items: PlanItem[]): Count => {
-  const done = items.filter((i) => i.outcome === 'done');
-  return { planned: items.length, done: done.length, onTime: done.filter((i) => (lateMin(i) ?? Infinity) <= ON_TIME_MIN).length };
-};
+// One "on time" rule for the charts and the tapped-day list: done with no recorded start is not on time.
+const onTime = (i: PlanItem) => i.outcome === 'done' && (lateMin(i) ?? Infinity) <= ON_TIME_MIN;
+const count = (items: PlanItem[]): Count => ({ planned: items.length, done: items.filter((i) => i.outcome === 'done').length, onTime: items.filter(onTime).length });
 const HIGHLIGHT: Partial<Record<Outcome, number>> = { done: 1, partly: 0.5 };
 
 function kpiDay(s: KpiInput, date: PlanDate): KpiDay {
@@ -148,7 +147,8 @@ export function weekKpis(s: KpiInput): WeekKpis {
   const dates = [0, 1, 2, 3, 4, 5, 6].map((n) => addDays(s.weekStart, n));
   const days = dates.map((d) => kpiDay(s, d));
   // Last week up to the same weekday (all of it for a closed week), so like is compared with like.
-  const before = dates.map((d) => kpiDay({ ...s, until: addDays(s.until, -7) }, addDays(d, -7)));
+  const last = { ...s, until: addDays(s.until, -7), openDates: s.openDates.map((d) => addDays(d, -7)) }; // same weekdays left open
+  const before = dates.map((d) => kpiDay(last, addDays(d, -7)));
   const prev = before.some((d) => d.tasks?.planned || d.prayers?.planned) ? totals(before) : undefined;
   const t = totals(days);
   const focus = s.reflections.filter((r) => r.planDate >= s.weekStart && r.planDate <= s.until).map((r) => r.focus);
@@ -170,24 +170,26 @@ export function weekKpis(s: KpiInput): WeekKpis {
 // hours: each item's done of planned; the Highlight and its result. undefined on a gap.
 export type KpiId = 'highlight' | 'tasks' | 'prayers' | 'hours';
 const cap = (w: string) => w[0].toUpperCase() + w.slice(1);
-const late = (i: PlanItem) => (i.outcome === 'done' && (lateMin(i) ?? 0) > ON_TIME_MIN ? lateMin(i)! : 0);
+const doneLate = (i: PlanItem) => i.outcome === 'done' && !onTime(i);
 const RESULT: Partial<Record<Outcome, string>> = { done: 'done', partly: 'partly' };
 export function dayDetail(d: KpiDay, id: KpiId, timeZone: string): { value: string; rows: { title: string; text: string }[] } | undefined {
   const at = (i: PlanItem) => localTime(i.plannedStart!, timeZone);
   const row = (i: PlanItem, what: string) => ({ title: i.title, text: `${at(i)} · ${what}` });
   const missed = (i: PlanItem) => ['skipped', 'missed'].includes(i.outcome);
   const why = (i: PlanItem) => [i.outcome, i.skipReason && cap(i.skipReason)].filter(Boolean).join(', ');
+  const lateText = (i: PlanItem) =>
+    lateMin(i) === undefined ? 'done, start not recorded' : `${isPrayer(i) ? `started ${localTime(i.actualStart!, timeZone)}` : 'done'}, ${formatMin(lateMin(i)!)} late`;
   if (id === 'tasks' && d.tasks)
     return {
       value: `${d.tasks.done} of ${d.tasks.planned} done`,
-      rows: d.items.filter((i) => !isPrayer(i) && (missed(i) || i.outcome === 'partly' || late(i))).map((i) => row(i, late(i) ? `done, ${formatMin(late(i))} late` : why(i))),
+      rows: d.items.filter((i) => !isPrayer(i) && (missed(i) || i.outcome === 'partly' || doneLate(i))).map((i) => row(i, doneLate(i) ? lateText(i) : why(i))),
     };
   if (id === 'prayers' && d.prayers)
     return {
       value: `${d.prayers.done} of ${d.prayers.planned} prayed`,
       rows: d.items
-        .filter((i) => isPrayer(i) && (missed(i) || late(i)))
-        .map((i) => row(i, late(i) ? `started ${localTime(i.actualStart!, timeZone)}, ${formatMin(late(i))} late` : i.outcome)),
+        .filter((i) => isPrayer(i) && (missed(i) || doneLate(i)))
+        .map((i) => row(i, doneLate(i) ? lateText(i) : i.outcome)),
     };
   if (id === 'hours' && d.hours)
     return {
