@@ -113,16 +113,16 @@ function NightRow({ n, onPress }: { n: Night; onPress: () => void }) {
   );
 }
 
-// F34 WK-1: one week of nights, newest first, under its range and Highlight count ("3 of 5"; rest days left out).
-function WeekGroup({ ws, today, nights: list, open }: { ws: PlanDate; today: PlanDate; nights: Night[]; open: (d: PlanDate) => void }) {
-  const counted = list.filter((n) => !n.rest);
+// F34 WK-1: one week of nights, newest first, under its range and that week's Highlight rate from core ("3 of 5").
+function WeekGroup({ ws, today, nights: list, openDates, open }: { ws: PlanDate; today: PlanDate; nights: Night[]; openDates: PlanDate[]; open: (d: PlanDate) => void }) {
+  const hl = loadKpis(ws, ws === weekStart(today) ? today : addDays(ws, 6), openDates).highlight;
   return (
     <>
       <View style={[s.row, { justifyContent: 'space-between' }]}>
         <Kicker>{`${ws === weekStart(today) ? 'This week · ' : ''}${weekRange(ws)}`}</Kicker>
         <View style={[s.row, { gap: 4 }]}>
           <Star size={12} color={C.muted} />
-          <Kicker>{`${counted.filter((n) => n.highlight?.outcome === 'done').length} of ${counted.length}`}</Kicker>
+          <Kicker>{`${hl.done} of ${hl.days}`}</Kicker>
         </View>
       </View>
       <View style={{ backgroundColor: C.s1, borderRadius: R.card, overflow: 'hidden', marginTop: -1 }}>
@@ -264,7 +264,7 @@ export default function Week({ onMenu }: { onMenu: () => void; version: number }
       )}
 
       {groups.length ? (
-        groups.map((g) => <WeekGroup key={g} ws={g} today={today} nights={history.filter((n) => weekStart(n.date) === g)} open={setPast} />)
+        groups.map((g) => <WeekGroup key={g} ws={g} today={today} nights={history.filter((n) => weekStart(n.date) === g)} openDates={open} open={setPast} />)
       ) : (
         // F61: first days
         <>

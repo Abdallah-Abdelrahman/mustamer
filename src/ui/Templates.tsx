@@ -15,12 +15,12 @@ import {
   JUMUAH_ID,
   liveActivities,
   removeEntry,
-  routineFrom,
+  routineAnswered,
+  routineOffer,
   startAt,
   updateActivity,
   updateEntry,
   usedOn,
-  weekOne,
   type Activity,
   type EntryCheck,
   type Library,
@@ -57,18 +57,6 @@ const timingText = (t: Timing) => (typeof t === 'string' ? t : aroundText(t));
 
 type Save = (r: Library | string) => string | undefined;
 
-// F78 TP-10: once week 1 is over (its Friday is final), each weekday not yet answered offers its routine [D11].
-function routineOf(day: Weekday): { from: string; rows: RoutineRow[] } | undefined {
-  const st = repo.settings()!;
-  const first = firstDay(repo);
-  if (!first || st.routineSeen?.includes(day)) return undefined;
-  const start = weekOne(first);
-  const fri = addDays(start, 6);
-  const fajrOf = (d: string) => prayerTimes(d, st.coordinates, st.prayerMethod).fajr;
-  if (!isFinal(fri, repo.reflections(fri, fri).length > 0, new Date(), fajrOf)) return undefined;
-  const rows = routineFrom(repo.plans(start, fri), day, systemClock.timeZone);
-  return rows.length ? { from: addDays(start, WEEKDAYS.indexOf(day)), rows } : undefined;
-}
 
 // F37 TP-1, F62 TP-8: weekday templates built from one activity library [S9-S16, S86].
 export default function Templates({ onMenu }: { onMenu: () => void }) {
@@ -78,7 +66,10 @@ export default function Templates({ onMenu }: { onMenu: () => void }) {
   const [copying, setCopying] = useState<'to' | 'from'>();
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [, bump] = useState(0);
-  const routine = routineOf(day);
+  const st = repo.settings()!;
+  const fajrOf = (d: string) => prayerTimes(d, st.coordinates, st.prayerMethod).fajr;
+  // F78 TP-10: the week-1 routine, when core offers it for this weekday [D11].
+  const routine = routineOffer(day, firstDay(repo), st.routineSeen, (d) => isFinal(d, repo.reflections(d, d).length > 0, new Date(), fajrOf), (a, b) => repo.plans(a, b), systemClock.timeZone);
   // Every change saves and refreshes plans and alerts [spec module 4]; a refused change returns its message.
   const save: Save = (r) => {
     if (typeof r === 'string') return r;
@@ -156,7 +147,6 @@ export default function Templates({ onMenu }: { onMenu: () => void }) {
   );
 }
 
-// F38 TP-2: pick days; the button names what gets replaced (copy replaces) [S15, D11].
 // F78 TP-10: "Your <Weekday> routine" from week 1. Add writes the ticked rows into the template; Cancel dismisses
 // it for that weekday for good. Nothing is added without Add [D11].
 function RoutineSheet({ lib, day, from, rows, save, close }: { lib: Library; day: Weekday; from: string; rows: RoutineRow[]; save: Save; close: () => void }) {
@@ -164,8 +154,7 @@ function RoutineSheet({ lib, day, from, rows, save, close }: { lib: Library; day
   const [error, setError] = useState('');
   const n = ticks.filter(Boolean).length;
   const answered = () => {
-    const st = repo.settings()!;
-    repo.saveSettings({ ...st, routineSeen: [...(st.routineSeen ?? []), day] });
+    repo.saveSettings(routineAnswered(repo.settings()!, day));
     close();
   };
   const add = () => {
@@ -201,6 +190,7 @@ function RoutineSheet({ lib, day, from, rows, save, close }: { lib: Library; day
   );
 }
 
+// F38 TP-2: pick days; the button names what gets replaced (copy replaces) [S15, D11].
 function CopySheet({ lib, day, save, close }: { lib: Library; day: Weekday; save: Save; close: () => void }) {
   const [to, setTo] = useState<Weekday[]>([]);
   const names = to.map((d) => DAY_NAMES[d]);

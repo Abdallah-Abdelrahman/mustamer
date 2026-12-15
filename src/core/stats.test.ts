@@ -76,13 +76,13 @@ describe('weekly KPIs [D22]', () => {
 
   test('Hours: planned vs done per day, a rest day is a gap', () => {
     expect(k.days.slice(0, 4).map((d) => d.hours)).toEqual([{ plannedMin: 180, doneMin: 180 }, null, { plannedMin: 180, doneMin: 0 }, { plannedMin: 120, doneMin: 60 }]);
-    expect(k.hours).toMatchObject({ plannedMin: 480, doneMin: 240 });
+    expect(k.hours).toMatchObject({ plannedMin: 480, doneMin: 240, vsPlan: '4 h under plan' });
   });
 
   test('Focus is the average nightly score; lines need 2 final days', () => {
     expect(k.focus).toBe(3.5);
-    expect(k.finalDays).toBe(3);
-    expect(weekKpis(input({ until: day(0), plans: plans.slice(0, 1) })).finalDays).toBe(1);
+    expect(k.lines).toBe(true); // Sat, Sun and Mon are final
+    expect(weekKpis(input({ until: day(0), plans: plans.slice(0, 1) })).lines).toBe(false); // one final day
   });
 
   test('Change vs the same days of the week before, in plain words', () => {

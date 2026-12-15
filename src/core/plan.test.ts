@@ -1,6 +1,6 @@
 import { atLocal } from './calendar';
 import { seedLibrary, type Library } from './library';
-import { addTask, asksEveryWeek, buildPlan, everyWeek, highlightStart, newItem, resolveClash, setHighlight, syncTemplate, type DayPlan, type PlanContext } from './plan';
+import { addTask, asksEveryWeek, buildPlan, editTask, everyWeek, highlightStart, newItem, resolveClash, setHighlight, syncTemplate, type DayPlan, type PlanContext } from './plan';
 import { startAt } from './library';
 
 const tz = 'Africa/Cairo';
@@ -154,5 +154,16 @@ describe('every week', () => {
     expect(again.items.filter((i) => i.title === 'Gym')).toHaveLength(1);
     const nextSat = syncTemplate(undefined, { ...ctx, date: '2026-12-19', lib: r.lib });
     expect(nextSat.items.filter((i) => i.title === 'Gym')).toHaveLength(1);
+  });
+
+  test('Every again on the same task updates its entry, never adds a second one', () => {
+    const plan = ok(addTask(syncTemplate(undefined, ctx), ctx, { title: 'Gym', start: t('18:00'), end: t('18:45') }, t('08:00')));
+    const id = plan.items.at(-1)!.id;
+    const first = ok(everyWeek(plan, ctx, id, 's1'));
+    const c2 = { ...ctx, lib: first.lib };
+    const moved = ok(editTask(first.plan, c2, id, { slot: { start: t('19:00'), end: t('20:00') } }));
+    const second = ok(everyWeek(moved, c2, id, 's1'));
+    expect(second.lib.entries.map((e) => [e.weekday, e.timing, e.durationMin])).toEqual([['sat', '19:00', 60]]);
+    expect(syncTemplate(second.plan, { ...ctx, lib: second.lib }).items.filter((i) => i.title === 'Gym')).toHaveLength(1);
   });
 });

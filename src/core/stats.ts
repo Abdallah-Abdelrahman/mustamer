@@ -87,9 +87,9 @@ export type WeekKpis = {
   highlight: { done: number; days: number; change: string };
   tasks: Count & { change: string };
   prayers: Count & { change: string };
-  hours: { plannedMin: number; doneMin: number; change: string };
+  hours: { plannedMin: number; doneMin: number; change: string; vsPlan: string }; // "2 h under plan"
   focus: number | null; // the week's average nightly score
-  finalDays: number; // a line is drawn from 2
+  lines: boolean; // the small lines show once the week has 2 final days
   worstDay?: PlanDate; // lowest share of tasks done, when one fell short
 };
 export type KpiInput = {
@@ -147,6 +147,8 @@ const totals = (days: KpiDay[]) => {
 const change = (now: number, before: number | undefined, fmt: (n: number) => string = String) =>
   before === undefined ? '' : now === before ? 'same as last week' : `${now > before ? 'up' : 'down'} ${fmt(Math.abs(now - before))} on last week`;
 
+const vsPlan = (under: number) => (under > 0 ? `${formatMin(under)} under plan` : under < 0 ? `${formatMin(-under)} over plan` : 'On plan');
+
 export function weekKpis(s: KpiInput): WeekKpis {
   const dates = [0, 1, 2, 3, 4, 5, 6].map((n) => addDays(s.weekStart, n));
   const days = dates.map((d) => kpiDay(s, d));
@@ -162,9 +164,9 @@ export function weekKpis(s: KpiInput): WeekKpis {
     highlight: { ...t.highlight, change: change(t.highlight.done, prev?.highlight.done) },
     tasks: { ...t.tasks, change: change(t.tasks.done, prev?.tasks.done) },
     prayers: { ...t.prayers, change: change(t.prayers.onTime, prev?.prayers.onTime) },
-    hours: { ...t.hours, change: change(t.hours.doneMin, prev?.hours.doneMin, formatMin) },
+    hours: { ...t.hours, change: change(t.hours.doneMin, prev?.hours.doneMin, formatMin), vsPlan: vsPlan(t.hours.plannedMin - t.hours.doneMin) },
     focus: focus.length ? focus.reduce((a, b) => a + b, 0) / focus.length : null,
-    finalDays: dates.filter((d) => d <= s.until && !s.openDates.includes(d) && s.plans.some((p) => p.date === d)).length,
+    lines: dates.filter((d) => d <= s.until && !s.openDates.includes(d) && s.plans.some((p) => p.date === d)).length >= 2,
     worstDay: share(worst) < 1 ? worst.date : undefined,
   };
 }

@@ -2,7 +2,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react-native';
 import { useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import Svg, { Circle, Line, Path, Text as SvgText } from 'react-native-svg';
-import { addDays, formatMin, weekday, weekStart, WEEKDAYS, type PlanDate } from '../core/calendar';
+import { addDays, formatMin, pickerMonth, weekday, weekStart, WEEKDAYS, type PlanDate } from '../core/calendar';
 import type { DayPlan } from '../core/plan';
 import type { Reflection } from '../core/repository';
 import { weekKpis, type KpiDay, type Slip, type WeekKpis } from '../core/stats';
@@ -36,7 +36,6 @@ const peak = (days: KpiDay[], f: (d: KpiDay) => number) => Math.max(1, ...days.m
 // F34: label, value, change and meaning of each KPI, with that week's line.
 function rows(k: WeekKpis) {
   const d = k.days;
-  const under = k.hours.plannedMin - k.hours.doneMin;
   return [
     { id: 'highlight', label: 'Highlight rate', value: `${k.highlight.done} of ${k.highlight.days} days`, change: k.highlight.change, notes: ['Your one thing, done'], line: d.map((x) => x.highlight), max: 1 },
     {
@@ -62,7 +61,7 @@ function rows(k: WeekKpis) {
       label: 'Hours',
       value: `${formatMin(k.hours.doneMin)} of ${formatMin(k.hours.plannedMin)}`,
       change: k.hours.change,
-      notes: [under > 0 ? `${formatMin(under)} under plan` : under < 0 ? `${formatMin(-under)} over plan` : 'On plan', 'Hours done each day'],
+      notes: [k.hours.vsPlan, 'Hours done each day'],
       line: d.map((x) => x.hours && x.hours.doneMin),
       max: peak(d, (x) => Math.max(x.hours?.plannedMin ?? 0, x.hours?.doneMin ?? 0)),
     },
@@ -125,7 +124,7 @@ export function KpiCard({ k, ws, today, onRow, closed }: { k: WeekKpis; ws: Plan
               </Text>
             ))}
           </View>
-          {k.finalDays >= 2 && <Spark values={r.line} max={r.max} color={COLOR[r.id]} />}
+          {k.lines && <Spark values={r.line} max={r.max} color={COLOR[r.id]} />}
         </Pressable>
       ))}
       <Text style={[s.body, { fontSize: 15, color: C.muted }]}>{foot.filter(Boolean).join(' · ')}</Text>
@@ -308,7 +307,6 @@ export function KpiScreen({ id, k, ws, today, back }: { id: KpiId; k: WeekKpis; 
 }
 
 const monthOf = (d: PlanDate) => d.slice(0, 7);
-const shiftMonth = (m: string, n: number) => monthOf(addDays(`${m}-15`, n * 30));
 
 // F81 WK-7: a month calendar where each row is a Sat to Fri week [D30]; months go back to day 1. A row is
 // picked, then Open shows it; This week jumps back. Weeks after this one, or before day 1, can't be picked.
@@ -316,21 +314,18 @@ export function WeekPicker({ first, today, value, onOpen, onClose }: { first: Pl
   const thisWs = weekStart(today);
   const [sel, setSel] = useState(value);
   const [month, setMonth] = useState(monthOf(value));
-  const end = addDays(`${shiftMonth(month, 1)}-01`, -1);
-  const weeks: PlanDate[] = [];
-  for (let w = weekStart(`${month}-01`); w <= end; w = addDays(w, 7)) weeks.push(w);
-  const can = (w: PlanDate) => w <= thisWs && addDays(w, 6) >= first;
-  const arrow = (n: number, on: boolean, Icon: typeof ChevronLeft, label: string) => (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={!on} onPress={() => setMonth(shiftMonth(month, n))} style={{ padding: 8, opacity: on ? 1 : 0.3 }}>
+  const { weeks, prev, next } = pickerMonth(month, first, today);
+  const arrow = (to: string | undefined, Icon: typeof ChevronLeft, label: string) => (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={!to} onPress={() => to && setMonth(to)} style={{ padding: 8, opacity: to ? 1 : 0.3 }}>
       <Icon size={20} color={C.muted} />
     </Pressable>
   );
   return (
     <Sheet title="Pick a week" onCancel={onClose} cancel={{ label: 'This week', onPress: () => onOpen(thisWs) }} action={{ label: 'Open', onPress: () => onOpen(sel) }}>
       <View style={[s.row, { justifyContent: 'space-between' }]}>
-        {arrow(-1, month > monthOf(first), ChevronLeft, 'Earlier month')}
+        {arrow(prev, ChevronLeft, 'Earlier month')}
         <Text style={s.section}>{new Date(`${month}-15T12:00:00`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })}</Text>
-        {arrow(1, month < monthOf(today), ChevronRight, 'Later month')}
+        {arrow(next, ChevronRight, 'Later month')}
       </View>
       <View style={{ flexDirection: 'row' }}>
         {WEEKDAYS.map((w) => (
@@ -339,15 +334,15 @@ export function WeekPicker({ first, today, value, onOpen, onClose }: { first: Pl
           </Text>
         ))}
       </View>
-      {weeks.map((w) => (
+      {weeks.map(({ start: w, open }) => (
         <Pressable
           key={w}
           accessibilityRole="button"
           accessibilityLabel={weekRange(w)}
-          accessibilityState={{ selected: w === sel, disabled: !can(w) }}
-          disabled={!can(w)}
+          accessibilityState={{ selected: w === sel, disabled: !open }}
+          disabled={!open}
           onPress={() => setSel(w)}
-          style={{ flexDirection: 'row', paddingVertical: 10, borderRadius: R.button, borderWidth: 2, borderColor: w === sel ? C.gold : 'transparent', backgroundColor: w === sel ? C.gold_dim : undefined, opacity: can(w) ? 1 : 0.35 }}
+          style={{ flexDirection: 'row', paddingVertical: 10, borderRadius: R.button, borderWidth: 2, borderColor: w === sel ? C.gold : 'transparent', backgroundColor: w === sel ? C.gold_dim : undefined, opacity: open ? 1 : 0.35 }}
         >
           {[0, 1, 2, 3, 4, 5, 6].map((n) => {
             const d = addDays(w, n);

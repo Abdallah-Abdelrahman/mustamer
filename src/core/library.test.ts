@@ -1,5 +1,5 @@
 import { addDays, atLocal } from './calendar';
-import { addEntry, addRoutine, routineFrom, seedLibrary, weekOne, type EntryCheck } from './library';
+import { addEntry, addRoutine, routineFrom, routineOffer, seedLibrary, weekOne, type EntryCheck } from './library';
 import type { DayPlan, PlanItem } from './plan';
 import type { Timing } from './prayer';
 
@@ -71,6 +71,14 @@ describe('routine from week 1', () => {
       ['Gym', gym, 45, true], // a one-off, but started twice that week
       ['Call mum', '19:00', 20, false],
     ]);
+  });
+
+  test('offered once week 1 is over, for a weekday not yet answered', () => {
+    const offer = (fridayFinal: boolean, seen: ('sat' | 'sun')[] = []) => routineOffer('sun', ws, seen, () => fridayFinal, () => week, tz);
+    expect(offer(false)).toBeUndefined(); // week 1 not over
+    expect(offer(true, ['sun'])).toBeUndefined(); // already added or dismissed
+    expect(offer(true)).toMatchObject({ from: sun, rows: [{ title: 'Read' }, { title: 'Gym' }, { title: 'Call mum' }] });
+    expect(routineOffer('sun', undefined, [], () => true, () => week, tz)).toBeUndefined(); // no day 1 yet
   });
 
   test('Add writes only the ticked rows into that weekday, one-offs saved to the library', () => {
