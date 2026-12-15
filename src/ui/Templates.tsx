@@ -1,19 +1,22 @@
-import { ChevronLeft, ChevronRight, List, Mosque as MasjidIcon, Music, Play, Plus } from 'lucide-react-native';
+import { Check, ChevronLeft, ChevronRight, List, Mosque as MasjidIcon, Music, Play, Plus } from 'lucide-react-native';
 import { useState } from 'react';
 import { Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { refresh } from '../adapters/refresh';
 import { importSound, previewSound } from '../adapters/sounds';
 import { systemClock } from '../adapters/systemClock';
-import { addDays, atLocal, formatMin, localDate, weekday, WEEKDAYS, type Weekday } from '../core/calendar';
+import { addDays, atLocal, formatMin, isFinal, localDate, weekday, WEEKDAYS, type Weekday } from '../core/calendar';
 import {
   addActivity,
   addEntry,
+  addRoutine,
   copyDay,
   deleteActivity,
   entryDuration,
   JUMUAH_ID,
   liveActivities,
   removeEntry,
+  routineAnswered,
+  routineOffer,
   startAt,
   updateActivity,
   updateEntry,
@@ -21,10 +24,12 @@ import {
   type Activity,
   type EntryCheck,
   type Library,
+  type RoutineRow,
   type TemplateEntry,
 } from '../core/library';
 import { newItem, resolveClash, syncTemplate, type PlanItem, type Slot } from '../core/plan';
 import { aroundText, isBefore, prayerTimes, type Prayer, type Timing } from '../core/prayer';
+import { firstDay } from '../core/reflect';
 import type { Sound } from '../core/repository';
 import { BUILTIN_SOUNDS, IMPORT_NOTE } from '../core/sounds';
 import { repo } from './db';
@@ -32,6 +37,7 @@ import { DAY_NAMES, DAY_OPTIONS, groupOnScreen, hhmm, PickSheet, PRAYERS } from 
 import { Btn, Chip, confirm, EmptyState, ErrorText, Group, Header, Kicker, nextFreeSlot, Row, Segmented, Sheet, SlotPicker, TAB_INSET } from './kit';
 import { C, s } from './theme';
 import { ClashNote, offsetText } from './TaskSheet';
+import { dayTitle } from './Today';
 
 const DAY: Record<Weekday, string> = { sat: 'Sat', sun: 'Sun', mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri' };
 const SHORT = WEEKDAYS.map((d) => DAY[d]);
@@ -51,6 +57,7 @@ const timingText = (t: Timing) => (typeof t === 'string' ? t : aroundText(t));
 
 type Save = (r: Library | string) => string | undefined;
 
+
 // F37 TP-1, F62 TP-8: weekday templates built from one activity library [S9-S16, S86].
 export default function Templates({ onMenu }: { onMenu: () => void }) {
   const [lib, setLib] = useState<Library>(() => repo.library()!);
@@ -58,6 +65,11 @@ export default function Templates({ onMenu }: { onMenu: () => void }) {
   const [entry, setEntry] = useState<TemplateEntry | 'new'>();
   const [copying, setCopying] = useState<'to' | 'from'>();
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [, bump] = useState(0);
+  const st = repo.settings()!;
+  const fajrOf = (d: string) => prayerTimes(d, st.coordinates, st.prayerMethod).fajr;
+  // F78 TP-10: the week-1 routine, when core offers it for this weekday [D11].
+  const routine = routineOffer(day, firstDay(repo), st.routineSeen, (d) => isFinal(d, repo.reflections(d, d).length > 0, new Date(), fajrOf), (a, b) => repo.plans(a, b), systemClock.timeZone);
   // Every change saves and refreshes plans and alerts [spec module 4]; a refused change returns its message.
   const save: Save = (r) => {
     if (typeof r === 'string') return r;
@@ -95,7 +107,7 @@ export default function Templates({ onMenu }: { onMenu: () => void }) {
         <EmptyState
           icon={List}
           title={`Nothing else on ${DAY_NAMES[day]}`}
-          body={`Add the things you do on ${DAY_NAMES[day]}s, or copy another day that looks the same.`}
+          body={`Add what you do every ${DAY_NAMES[day]}, or copy a similar day. After your first week, Mustamer suggests one from what you did.`}
           action={{ label: `+ Add to ${DAY_NAMES[day]}`, onPress: () => setEntry('new') }}
           text={{ label: 'Copy from another day', onPress: () => setCopying('from') }}
         />
@@ -104,6 +116,7 @@ export default function Templates({ onMenu }: { onMenu: () => void }) {
         <Row label="Activity library" value={String(liveActivities(lib).length)} onPress={() => setLibraryOpen(true)} />
       </Group>
 
+      {routine && <RoutineSheet key={day} lib={lib} day={day} {...routine} save={save} close={() => bump((n) => n + 1)} />}
       {copying === 'to' && <CopySheet lib={lib} day={day} save={save} close={() => setCopying(undefined)} />}
       {copying === 'from' && (
         <PickSheet
@@ -131,6 +144,49 @@ export default function Templates({ onMenu }: { onMenu: () => void }) {
         <LibraryScreen lib={lib} save={save} close={() => setLibraryOpen(false)} />
       </Modal>
     </ScrollView>
+  );
+}
+
+// F78 TP-10: "Your <Weekday> routine" from week 1. Add writes the ticked rows into the template; Cancel dismisses
+// it for that weekday for good. Nothing is added without Add [D11].
+function RoutineSheet({ lib, day, from, rows, save, close }: { lib: Library; day: Weekday; from: string; rows: RoutineRow[]; save: Save; close: () => void }) {
+  const [ticks, setTicks] = useState(() => rows.map((r) => r.ticked));
+  const [error, setError] = useState('');
+  const n = ticks.filter(Boolean).length;
+  const answered = () => {
+    repo.saveSettings(routineAnswered(repo.settings()!, day));
+    close();
+  };
+  const add = () => {
+    const err = save(addRoutine(lib, checkFor(day), rows.map((r, i) => ({ ...r, ticked: ticks[i] })), repo.settings()!.defaultSounds.task));
+    if (err) return setError(err);
+    answered();
+  };
+  return (
+    <Sheet title={`Your ${DAY_NAMES[day]} routine`} onCancel={answered} action={n ? { label: `Add ${n}`, onPress: add } : undefined}>
+      <Text style={[s.body, { color: C.muted, fontSize: 15 }]}>
+        From {dayTitle(from)}. Tick what you do every {DAY_NAMES[day]}.
+      </Text>
+      <Group>
+        {rows.map((r, i) => (
+          <Pressable
+            key={i}
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: ticks[i] }}
+            onPress={() => setTicks(ticks.map((t, j) => (j === i ? !t : t)))}
+            style={[s.row, { flexWrap: 'nowrap', paddingHorizontal: 14, paddingVertical: 14 }]}
+          >
+            <View style={{ width: 26, height: 26, borderRadius: 7, alignItems: 'center', justifyContent: 'center', backgroundColor: ticks[i] ? C.gold : undefined, borderWidth: ticks[i] ? 0 : 2, borderColor: C.faint }}>
+              {ticks[i] && <Check size={16} color={C.bg} />}
+            </View>
+            <Text style={[s.body, { fontSize: 16 }]}>{r.title}</Text>
+            <Text style={[s.body, { flex: 1, textAlign: 'right', color: C.muted }]}>{`${timingText(r.timing)} · ${formatMin(r.lengthMin)}`}</Text>
+          </Pressable>
+        ))}
+      </Group>
+      <ErrorText>{error}</ErrorText>
+      <Text style={[s.body, { color: C.muted }]}>One-offs like a dentist visit stay unticked. You can change all of it later.</Text>
+    </Sheet>
   );
 }
 

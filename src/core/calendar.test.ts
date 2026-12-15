@@ -1,4 +1,4 @@
-import { atLocal, canStartAt, dayCutoff, formatMin, isFinal, reflectDate, weekStart, weekday } from './calendar';
+import { atLocal, canStartAt, dayCutoff, formatMin, isFinal, pickerMonth, reflectDate, weekStart, weekday } from './calendar';
 
 const tz = 'Africa/Cairo';
 const fajrOf = (date: string) => atLocal(date, '05:00', tz);
@@ -56,4 +56,20 @@ test('nothing is planned between 00:00 and Fajr', () => {
   expect(canStartAt(d, at(d, '23:59'), tz, fajrOf)).toBe(true);
   // After midnight is the next date's Qiyam slot.
   expect(canStartAt(d, at('2026-12-11', '00:10'), tz, fajrOf)).toBe(false);
+});
+
+test('the week picker: Sat to Fri rows from the week of day 1 up to this week; months from day 1 to now [D30, F81]', () => {
+  // Day 1 is Wed 25 Nov 2026, today is Tue 15 Dec.
+  const dec = pickerMonth('2026-12', '2026-11-25', '2026-12-15');
+  expect(dec.weeks.map((w) => [w.start, w.open])).toEqual([
+    ['2026-11-28', true],
+    ['2026-12-05', true],
+    ['2026-12-12', true], // this week
+    ['2026-12-19', false], // after this week
+    ['2026-12-26', false],
+  ]);
+  expect([dec.prev, dec.next]).toEqual(['2026-11', undefined]);
+  const nov = pickerMonth('2026-11', '2026-11-25', '2026-12-15');
+  expect(nov.weeks.map((w) => w.open)).toEqual([false, false, false, true, true]); // the week holding day 1 opens
+  expect([nov.prev, nov.next]).toEqual([undefined, '2026-12']);
 });

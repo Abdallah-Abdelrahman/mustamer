@@ -1,11 +1,11 @@
 import { ArrowRight, Check, Play, Star, TriangleAlert } from 'lucide-react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useState } from 'react';
-import { Text, TextInput, View } from 'react-native';
+import { ActionSheetIOS, Text, TextInput, View } from 'react-native';
 import { applyEvent } from '../core/actions';
 import { addDays, formatMin, weekday, type PlanDate } from '../core/calendar';
 import { liveActivities, saveOneOff, startAt } from '../core/library';
-import { addMoved, addTask, applySlide, editTask, HIGHLIGHT_TIME_ERROR, highlightStart, highlightTimeError, newItem, plannedOf, removeTask, resolveClash, setHighlight, type Clash, type DayPlan, type PlanContext, type PlanItem, type Slot } from '../core/plan';
+import { addMoved, addTask, applySlide, asksEveryWeek, editTask, everyWeek, HIGHLIGHT_TIME_ERROR, highlightStart, highlightTimeError, newItem, plannedOf, removeTask, resolveClash, setHighlight, type Clash, type DayPlan, type PlanContext, type PlanItem, type Slot } from '../core/plan';
 import { aroundText, isBefore, type AroundPrayer, type Prayer } from '../core/prayer';
 import { BUILTIN_SOUNDS } from '../core/sounds';
 import { repo } from './db';
@@ -28,7 +28,8 @@ const nextFree = (plan: DayPlan, date: PlanDate, today: PlanDate, skipId?: strin
 const soundName = (id?: string) => [...BUILTIN_SOUNDS, ...repo.sounds()].find((x) => x.id === id)?.name ?? '';
 
 // F16 SH-1 new task, F17 SH-1b edit, F67 SH-1c after a prayer, F71 SH-1d before one, F72/F73 overlap check, F24 AL-3 inline error, F22 AL-1 toast, F23 AL-2 confirm.
-// One task in today's or tomorrow's plan; the template is not touched [S21, S22, D25].
+// One task in today's or tomorrow's plan [S21, S22, D25]. F77 SH-1g: Save on a new task, or a new time or length,
+// asks "Only this <Weekday>" (one-off) or "Every <Weekday>" (also the weekday's template) [D11].
 export function TaskSheet({ day, ctx, item, close }: { day: Day; ctx: PlanContext; item?: PlanItem; close: () => void }) {
   const { plan, date, today } = day;
   const lib = repo.library()!;
@@ -60,7 +61,20 @@ export function TaskSheet({ day, ctx, item, close }: { day: Day; ctx: PlanContex
     if (!sl) return setError({ start: 'Set a start time.' });
     const t = around && !at ? timing : undefined;
     const base = applySlide(plan, slide);
-    done(day.save(item ? editTask(base, ctx, item.id, { title, slot: sl, timing: t }) : addTask(base, ctx, { title, activityId, timing: t, ...sl }, new Date())));
+    const next = item ? editTask(base, ctx, item.id, { title, slot: sl, timing: t }) : addTask(base, ctx, { title, activityId, timing: t, ...sl }, new Date());
+    if (typeof next === 'string' || !asksEveryWeek(item, sl)) return done(day.save(next));
+    const name = DAY_NAMES[weekday(date)];
+    ActionSheetIOS.showActionSheetWithOptions(
+      { title: `Save ${title.trim()}`, message: `Only this ${name}, or every ${name} from now on?`, options: [`Only this ${name}`, `Every ${name}`, 'Cancel'], cancelButtonIndex: 2, tintColor: C.gold },
+      (i) => {
+        if (i === 0) return done(day.save(next));
+        if (i !== 1) return; // Cancel: back to the sheet
+        const r = everyWeek(next, ctx, item?.id ?? next.items.at(-1)!.id, repo.settings()!.defaultSounds.task);
+        if (typeof r === 'string') return done(r);
+        repo.saveLibrary(r.lib);
+        done(day.save(r.plan));
+      },
+    );
   };
 
   const moveToTomorrow = (i: PlanItem) => {

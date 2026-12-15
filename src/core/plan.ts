@@ -1,5 +1,5 @@
-import { addDays, atLocal, canStartAt, dayCutoff, weekday, type PlanDate } from './calendar';
-import { blockEntries, entryDuration, newId, QIYAM_ERROR, startAt, type Library } from './library';
+import { addDays, atLocal, canStartAt, dayCutoff, localTime, weekday, type PlanDate } from './calendar';
+import { blockEntries, entryDuration, newId, QIYAM_ERROR, startAt, toTemplate, type Library } from './library';
 import { type AroundPrayer, type PrayerTimes } from './prayer';
 
 export type Outcome = 'pending' | 'done' | 'partly' | 'skipped' | 'missed';
@@ -282,4 +282,22 @@ export function removeTask(plan: DayPlan, id: string): DayPlan {
     items: plan.items.filter((i) => i.id !== id),
     droppedEntryIds: item?.entryId ? [...plan.droppedEntryIds, item.entryId] : plan.droppedEntryIds,
   };
+}
+
+// F77 (D11): saving a new task, or a change to a task's time or length, asks "only this day or every week".
+// Prayers and the Highlight never ask, and never go into a template.
+export const asksEveryWeek = (item: PlanItem | undefined, slot: Slot) =>
+  !item || (!isPrayerItem(item) && !item.isHighlight && (+slot.start !== +item.plannedStart! || +slot.end !== +item.plannedEnd!));
+
+// "Every <Weekday>": the saved task also goes into that weekday's template, so future plans get it. The item is
+// linked to its entry, so saving "Every" again updates that entry; a new entry is dropped from this date only,
+// where the item already stands for it [D11, D25].
+export function everyWeek(plan: DayPlan, ctx: PlanContext, itemId: string, soundId: string): { plan: DayPlan; lib: Library } | string {
+  const i = plan.items.find((x) => x.id === itemId)!;
+  const timing = i.timing ?? localTime(i.plannedStart!, ctx.timeZone);
+  const r = toTemplate(ctx.lib, ctx, { entryId: i.entryId, activityId: i.activityId, title: i.title, timing, lengthMin: (+i.plannedEnd! - +i.plannedStart!) / MIN }, soundId);
+  if (typeof r === 'string') return r;
+  const items = plan.items.map((x) => (x.id === itemId ? { ...x, entryId: r.entryId, activityId: r.activityId } : x));
+  const droppedEntryIds = r.entryId === i.entryId ? plan.droppedEntryIds : [...plan.droppedEntryIds, r.entryId];
+  return { lib: r.lib, plan: { ...plan, items, droppedEntryIds } };
 }

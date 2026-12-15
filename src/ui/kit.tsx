@@ -1,6 +1,6 @@
 // Design-system components, one per component on the design-system sheet [D80].
 import DateTimePicker from '@react-native-community/datetimepicker';
-import { AlarmClock, Check, ChevronRight, Menu, type LucideIcon } from 'lucide-react-native';
+import { AlarmClock, Check, ChevronDown, ChevronRight, Menu, type LucideIcon } from 'lucide-react-native';
 import { Children, Fragment, useEffect, useState, type ReactNode } from 'react';
 import { Alert, KeyboardAvoidingView, Modal, Pressable, ScrollView, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { formatMin } from '../core/calendar';
@@ -143,7 +143,8 @@ export function Kicker({ children, color = C.muted }: { children: string; color?
 
 // Screen header: date kicker, large title, settings button on the right.
 // F34, F70: the menu button sits left of the title and opens the push drawer; no gear in the header [D36].
-export function Header({ kicker, title, onMenu }: { kicker: string; title: string; onMenu?: () => void }) {
+// F34, F81: `onTitle` makes the title a button with a down chevron (the Week tab's week picker).
+export function Header({ kicker, title, onMenu, onTitle }: { kicker: string; title: string; onMenu?: () => void; onTitle?: () => void }) {
   return (
     <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 12 }}>
       {onMenu && (
@@ -153,14 +154,19 @@ export function Header({ kicker, title, onMenu }: { kicker: string; title: strin
       )}
       <View style={{ flex: 1 }}>
         <Kicker>{kicker}</Kicker>
-        <Text style={s.title}>{title}</Text>
+        <Pressable accessibilityRole={onTitle ? 'button' : undefined} disabled={!onTitle} onPress={onTitle} style={[s.row, { gap: 6 }]}>
+          <Text style={s.title}>{title}</Text>
+          {onTitle && <ChevronDown size={20} color={C.text} />}
+        </Pressable>
       </View>
     </View>
   );
 }
 
 // Bottom sheet: grabber, Cancel on the left, the action on the right in gold. Mount it to open it.
-export function Sheet({ title, onCancel, action, children, scroll = true, cancel = true }: { title: ReactNode; onCancel: () => void; action?: { label: string; onPress: () => void }; children: ReactNode; scroll?: boolean; cancel?: boolean }) {
+// `cancel` can be another left button (F81 "This week"); the backdrop still calls onCancel.
+type SheetButton = { label: string; onPress: () => void };
+export function Sheet({ title, onCancel, action, children, scroll = true, cancel = true }: { title: ReactNode; onCancel: () => void; action?: SheetButton; children: ReactNode; scroll?: boolean; cancel?: boolean | SheetButton }) {
   const Body = scroll ? ScrollView : View;
   return (
     <Modal transparent visible animationType="slide" onRequestClose={onCancel}>
@@ -169,8 +175,8 @@ export function Sheet({ title, onCancel, action, children, scroll = true, cancel
         <View style={{ backgroundColor: C.s1, borderTopLeftRadius: R.sheet, borderTopRightRadius: R.sheet, paddingBottom: 34, maxHeight: '88%' }}>
           <View style={{ alignSelf: 'center', width: 36, height: 5, borderRadius: 3, backgroundColor: C.faint, marginTop: 8 }} />
           <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 14 }}>
-            <Pressable accessibilityRole="button" disabled={!cancel} onPress={onCancel} style={{ flex: 1 }}>
-              {cancel && <Text style={{ color: C.muted, fontSize: 15 }}>Cancel</Text>}
+            <Pressable accessibilityRole="button" disabled={!cancel} onPress={typeof cancel === 'object' ? cancel.onPress : onCancel} style={{ flex: 1 }}>
+              {cancel && <Text style={{ color: C.muted, fontSize: 15 }}>{typeof cancel === 'object' ? cancel.label : 'Cancel'}</Text>}
             </Pressable>
             {typeof title === 'string' ? <Text style={[s.headline, { fontSize: 15 }]}>{title}</Text> : title}
             <View style={{ flex: 1, alignItems: 'flex-end' }}>

@@ -19,6 +19,7 @@ export type Settings = {
   coordinates: Location;
   defaultSounds: { task: string; highlight: string; reflect: string }; // celebration is fixed to C2 [D47]
   installedAt?: Date; // end of first run: day one's earlier tasks are not counted [D56]
+  routineSeen?: Weekday[]; // F78: weekdays whose week-1 routine was added or dismissed [D11]
 };
 
 // Storage port: JSON rows by table and key. SQLite in the app, a Map in tests.

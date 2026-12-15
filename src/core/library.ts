@@ -1,4 +1,6 @@
-import { canStartAt, weekday, WEEKDAYS, type PlanDate, type Weekday } from './calendar';
+import { addDays, canStartAt, localTime, weekday, WEEKDAYS, weekStart, type PlanDate, type Weekday } from './calendar';
+import type { DayPlan, PlanItem } from './plan';
+import type { Settings } from './repository';
 import { resolveTiming, type Prayer, type PrayerTimes, type Timing } from './prayer';
 
 export type Activity = {
@@ -157,3 +159,76 @@ export const copyDay = (lib: Library, from: Weekday, to: Weekday[]): Library => 
       .flatMap((d) => lib.entries.filter((e) => e.weekday === from).map((e) => ({ ...e, id: newId(), weekday: d }))),
   ],
 });
+
+// D11 (F77, F78): a task into its weekday's template: its own entry is updated, or a new one added. A task not in
+// the library takes the activity of the same name, or is saved to the library first [D62]. The length is a
+// per-weekday override only when it differs from the activity's [D45].
+export type TemplateTask = { entryId?: string; activityId?: string; title: string; timing: Timing; lengthMin: number };
+export function toTemplate(lib: Library, check: EntryCheck, t: TemplateTask, soundId: string): { lib: Library; entryId: string; activityId: string } | string {
+  let next = lib;
+  let activityId = t.activityId ?? liveActivities(lib).find((a) => a.name === t.title.trim())?.id;
+  if (!activityId) {
+    const r = saveOneOff(lib, t.title, t.lengthMin, soundId);
+    if (typeof r === 'string') return r;
+    [next, activityId] = [r.lib, r.activity.id];
+  }
+  const own = next.activities.find((a) => a.id === activityId)?.defaultDurationMin;
+  const fields = { weekday: weekday(check.date), activityId, timing: t.timing, durationMin: t.lengthMin === own ? undefined : t.lengthMin };
+  const entry = next.entries.find((e) => e.id === t.entryId);
+  const r = entry ? updateEntry(next, entry.id, fields, check) : addEntry(next, fields, check);
+  return typeof r === 'string' ? r : { lib: r, entryId: entry?.id ?? r.entries.at(-1)!.id, activityId };
+}
+
+// D11 (F78): week 1 is the first full Saturday-to-Friday week from day 1 [D30].
+export const weekOne = (firstDay: PlanDate): PlanDate => (weekday(firstDay) === 'sat' ? firstDay : addDays(weekStart(firstDay), 7));
+
+const MIN = 60_000;
+const span = (from?: Date, to?: Date) => (from && to ? Math.round((+to - +from) / MIN) : 0);
+const keyOf = (i: PlanItem) => i.activityId ?? i.title.trim();
+
+// D11 (F78): a weekday's routine from what was started on it in week 1, with its time and length (around a prayer
+// kept). Ticked, except one-offs started only once that week. Prayers, the Highlight and template items are left out.
+export type RoutineRow = TemplateTask & { ticked: boolean };
+export function routineFrom(week: DayPlan[], day: Weekday, timeZone: string): RoutineRow[] {
+  const started = week.flatMap((p) => p.items).filter((i) => i.actualStart && !i.activityId?.startsWith('prayer-') && !i.isHighlight && !i.entryId);
+  return started
+    .filter((i) => weekday(i.planDate) === day)
+    .map((i) => ({
+      activityId: i.activityId,
+      title: i.title,
+      timing: i.timing ?? localTime(i.actualStart!, timeZone),
+      lengthMin: span(i.actualStart, i.actualEnd) || span(i.plannedStart, i.plannedEnd) || 30,
+      ticked: !!i.activityId || started.filter((x) => keyOf(x) === keyOf(i)).length > 1,
+    }));
+}
+
+// Add N: the ticked rows go into that weekday's template.
+export const addRoutine = (lib: Library, check: EntryCheck, rows: RoutineRow[], soundId: string): Library | string =>
+  rows
+    .filter((r) => r.ticked)
+    .reduce<Library | string>((l, r) => {
+      if (typeof l === 'string') return l;
+      const out = toTemplate(l, check, r, soundId);
+      return typeof out === 'string' ? out : out.lib;
+    }, lib);
+
+// F78 (D11): the routine is offered once week 1 is over (its Friday is final), for each weekday not yet answered,
+// when something was started on it. `from` is that weekday's date in week 1.
+export function routineOffer(
+  day: Weekday,
+  firstDay: PlanDate | undefined,
+  seen: Weekday[] = [],
+  isFinal: (d: PlanDate) => boolean,
+  plansOf: (from: PlanDate, to: PlanDate) => DayPlan[],
+  timeZone: string,
+): { from: PlanDate; rows: RoutineRow[] } | undefined {
+  if (!firstDay || seen.includes(day)) return undefined;
+  const start = weekOne(firstDay);
+  const fri = addDays(start, 6);
+  if (!isFinal(fri)) return undefined;
+  const rows = routineFrom(plansOf(start, fri), day, timeZone);
+  return rows.length ? { from: addDays(start, WEEKDAYS.indexOf(day)), rows } : undefined;
+}
+
+// Add or Cancel answers a weekday's routine for good.
+export const routineAnswered = (st: Settings, day: Weekday): Settings => ({ ...st, routineSeen: [...(st.routineSeen ?? []), day] });

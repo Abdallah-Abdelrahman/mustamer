@@ -15,6 +15,9 @@ const naive = (date: PlanDate) => DateTime.fromISO(date, { zone: 'utc' });
 export const localDate = (instant: Date, timeZone: string): PlanDate =>
   DateTime.fromJSDate(instant, { zone: timeZone }).toISODate()!;
 
+// "06:12": the wall-clock time of an instant in a zone.
+export const localTime = (instant: Date, timeZone: string): string => DateTime.fromJSDate(instant, { zone: timeZone }).toFormat('HH:mm');
+
 export const addDays = (date: PlanDate, days: number): PlanDate =>
   naive(date).plus({ days }).toISODate()!;
 
@@ -58,3 +61,15 @@ export const formatMin = (min: number): string => {
   const m = min % 60;
   return h === 0 ? `${m} min` : m === 0 ? `${h} h` : `${h} h ${m} min`;
 };
+
+// F81 (D30): one month of the week picker. Each row is a Sat to Fri week; weeks from the one holding day 1 up to
+// this week can be picked. `prev` / `next` are the months the arrows go to, from day 1's month to this month.
+export function pickerMonth(month: string, firstDay: PlanDate, today: PlanDate) {
+  const m = DateTime.fromISO(`${month}-01`, { zone: 'utc' });
+  const end = m.endOf('month').toISODate()!;
+  const thisWeek = weekStart(today);
+  const weeks: { start: PlanDate; open: boolean }[] = [];
+  for (let w = weekStart(`${month}-01`); w <= end; w = addDays(w, 7)) weeks.push({ start: w, open: w <= thisWeek && addDays(w, 6) >= firstDay });
+  const shift = (n: number) => m.plus({ months: n }).toFormat('yyyy-MM');
+  return { weeks, prev: month > firstDay.slice(0, 7) ? shift(-1) : undefined, next: month < today.slice(0, 7) ? shift(1) : undefined };
+}
