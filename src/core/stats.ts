@@ -1,4 +1,4 @@
-import { addDays, formatMin, type PlanDate } from './calendar';
+import { addDays, formatMin, localTime, type PlanDate } from './calendar';
 import { highlightOf, type DayPlan, type Outcome, type PlanItem } from './plan';
 import type { QiyamEntry, Reflection } from './repository';
 
@@ -73,21 +73,22 @@ export function weeklyStats(s: StatsInput): WeeklyStats {
 // never a running total. null is a gap: a rest day (prayers still count), a day with no plan or after `until`,
 // and for the Highlight an open day too.
 export type Count = { planned: number; done: number; onTime: number };
-export type Slip = { title: string; outcome: Outcome; reason?: string; lateMin?: number };
 export type KpiDay = {
   date: PlanDate;
   highlight: number | null; // 1 done, 0.5 partly, 0 not
   tasks: Count | null;
   prayers: Count | null;
   hours: { plannedMin: number; doneMin: number } | null;
-  slipped: Slip[]; // tasks not done, or done but started late
+  items: PlanItem[]; // the day's counted items, for its detail list
 };
+// F34 (Q86 B): each tile's value and "Last week <value>", or "First week" when last week has no data.
+type Shown = { value: string; last: string };
 export type WeekKpis = {
   days: KpiDay[];
-  highlight: { done: number; days: number; change: string };
-  tasks: Count & { change: string };
-  prayers: Count & { change: string };
-  hours: { plannedMin: number; doneMin: number; change: string; vsPlan: string }; // "2 h under plan"
+  highlight: { done: number; days: number } & Shown;
+  tasks: Count & Shown;
+  prayers: Count & Shown;
+  hours: { plannedMin: number; doneMin: number } & Shown;
   focus: number | null; // the week's average nightly score
   lines: boolean; // the small lines show once the week has 2 final days
   worstDay?: PlanDate; // lowest share of tasks done, when one fell short
@@ -112,11 +113,11 @@ const HIGHLIGHT: Partial<Record<Outcome, number>> = { done: 1, partly: 0.5 };
 
 function kpiDay(s: KpiInput, date: PlanDate): KpiDay {
   const plan = s.plans.find((p) => p.date === date);
-  const none = { date, highlight: null, tasks: null, prayers: null, hours: null, slipped: [] };
+  const none = { date, highlight: null, tasks: null, prayers: null, hours: null, items: [] };
   if (!plan || date > s.until) return none;
-  const items = plan.items.filter((i) => !i.before && i.plannedStart && !i.unscheduled); // not counted [D56]
+  const items = plan.items.filter((i) => !i.before && i.plannedStart && !i.unscheduled).sort((a, b) => +a.plannedStart! - +b.plannedStart!); // not counted [D56]
   const prayers = count(items.filter(isPrayer));
-  if (s.rest.has(date)) return { ...none, prayers };
+  if (s.rest.has(date)) return { ...none, prayers, items: items.filter(isPrayer) };
   const tasks = items.filter((i) => !isPrayer(i));
   const h = highlightOf(plan);
   return {
@@ -125,9 +126,7 @@ function kpiDay(s: KpiInput, date: PlanDate): KpiDay {
     tasks: count(tasks),
     prayers,
     hours: { plannedMin: items.reduce((n, i) => n + minutes(i.plannedStart, i.plannedEnd), 0), doneMin: items.reduce((n, i) => n + minutes(i.actualStart, i.actualEnd), 0) },
-    slipped: tasks
-      .filter((i) => ['skipped', 'missed', 'partly'].includes(i.outcome) || (i.outcome === 'done' && (lateMin(i) ?? 0) > ON_TIME_MIN))
-      .map((i) => ({ title: i.title, outcome: i.outcome, reason: i.skipReason, lateMin: i.outcome === 'done' ? lateMin(i) : undefined })),
+    items,
   };
 }
 
@@ -143,30 +142,62 @@ const totals = (days: KpiDay[]) => {
     hours: { plannedMin: sum(days.map((d) => d.hours), (x) => x.plannedMin), doneMin: sum(days.map((d) => d.hours), (x) => x.doneMin) },
   };
 };
-// "up 1 on last week", "same as last week"; nothing when last week has no plans.
-const change = (now: number, before: number | undefined, fmt: (n: number) => string = String) =>
-  before === undefined ? '' : now === before ? 'same as last week' : `${now > before ? 'up' : 'down'} ${fmt(Math.abs(now - before))} on last week`;
-
-const vsPlan = (under: number) => (under > 0 ? `${formatMin(under)} under plan` : under < 0 ? `${formatMin(-under)} over plan` : 'On plan');
+const show = <T,>(now: T, before: T | undefined, fmt: (x: T) => string): Shown => ({ value: fmt(now), last: before === undefined ? 'First week' : `Last week ${fmt(before)}` });
 
 export function weekKpis(s: KpiInput): WeekKpis {
   const dates = [0, 1, 2, 3, 4, 5, 6].map((n) => addDays(s.weekStart, n));
   const days = dates.map((d) => kpiDay(s, d));
-  const lastStart = addDays(s.weekStart, -7);
-  const hadLast = s.plans.some((p) => p.date >= lastStart && p.date < s.weekStart);
-  const prev = hadLast ? totals(dates.map((d) => kpiDay({ ...s, until: addDays(s.until, -7) }, addDays(d, -7)))) : undefined;
+  // Last week up to the same weekday (all of it for a closed week), so like is compared with like.
+  const before = dates.map((d) => kpiDay({ ...s, until: addDays(s.until, -7) }, addDays(d, -7)));
+  const prev = before.some((d) => d.tasks?.planned || d.prayers?.planned) ? totals(before) : undefined;
   const t = totals(days);
   const focus = s.reflections.filter((r) => r.planDate >= s.weekStart && r.planDate <= s.until).map((r) => r.focus);
   const share = (d: KpiDay) => (d.tasks?.planned ? d.tasks.done / d.tasks.planned : 1);
   const worst = days.reduce((a, d) => (share(d) < share(a) ? d : a));
   return {
     days,
-    highlight: { ...t.highlight, change: change(t.highlight.done, prev?.highlight.done) },
-    tasks: { ...t.tasks, change: change(t.tasks.done, prev?.tasks.done) },
-    prayers: { ...t.prayers, change: change(t.prayers.onTime, prev?.prayers.onTime) },
-    hours: { ...t.hours, change: change(t.hours.doneMin, prev?.hours.doneMin, formatMin), vsPlan: vsPlan(t.hours.plannedMin - t.hours.doneMin) },
+    highlight: { ...t.highlight, ...show(t.highlight, prev?.highlight, (x) => `${x.done} of ${x.days}`), value: `${t.highlight.done} of ${t.highlight.days} days` },
+    tasks: { ...t.tasks, ...show(t.tasks, prev?.tasks, (x) => `${x.done} of ${x.planned}`) },
+    prayers: { ...t.prayers, ...show(t.prayers, prev?.prayers, (x) => `${x.onTime} of ${x.planned}`) },
+    hours: { ...t.hours, ...show(t.hours, prev?.hours, (x) => `${formatMin(x.doneMin)} of ${formatMin(x.plannedMin)}`) },
     focus: focus.length ? focus.reduce((a, b) => a + b, 0) / focus.length : null,
     lines: dates.filter((d) => d <= s.until && !s.openDates.includes(d) && s.plans.some((p) => p.date === d)).length >= 2,
     worstDay: share(worst) < 1 ? worst.date : undefined,
   };
+}
+
+// D22 (F80, F83): a tapped day's value and its list, with times. Tasks: not done or late; prayers: missed or late;
+// hours: each item's done of planned; the Highlight and its result. undefined on a gap.
+export type KpiId = 'highlight' | 'tasks' | 'prayers' | 'hours';
+const cap = (w: string) => w[0].toUpperCase() + w.slice(1);
+const late = (i: PlanItem) => (i.outcome === 'done' && (lateMin(i) ?? 0) > ON_TIME_MIN ? lateMin(i)! : 0);
+const RESULT: Partial<Record<Outcome, string>> = { done: 'done', partly: 'partly' };
+export function dayDetail(d: KpiDay, id: KpiId, timeZone: string): { value: string; rows: { title: string; text: string }[] } | undefined {
+  const at = (i: PlanItem) => localTime(i.plannedStart!, timeZone);
+  const row = (i: PlanItem, what: string) => ({ title: i.title, text: `${at(i)} · ${what}` });
+  const missed = (i: PlanItem) => ['skipped', 'missed'].includes(i.outcome);
+  const why = (i: PlanItem) => [i.outcome, i.skipReason && cap(i.skipReason)].filter(Boolean).join(', ');
+  if (id === 'tasks' && d.tasks)
+    return {
+      value: `${d.tasks.done} of ${d.tasks.planned} done`,
+      rows: d.items.filter((i) => !isPrayer(i) && (missed(i) || i.outcome === 'partly' || late(i))).map((i) => row(i, late(i) ? `done, ${formatMin(late(i))} late` : why(i))),
+    };
+  if (id === 'prayers' && d.prayers)
+    return {
+      value: `${d.prayers.done} of ${d.prayers.planned} prayed`,
+      rows: d.items
+        .filter((i) => isPrayer(i) && (missed(i) || late(i)))
+        .map((i) => row(i, late(i) ? `started ${localTime(i.actualStart!, timeZone)}, ${formatMin(late(i))} late` : i.outcome)),
+    };
+  if (id === 'hours' && d.hours)
+    return {
+      value: `${formatMin(d.hours.doneMin)} of ${formatMin(d.hours.plannedMin)}`,
+      rows: d.items.map((i) => row(i, `${formatMin(minutes(i.actualStart, i.actualEnd))} of ${formatMin(minutes(i.plannedStart, i.plannedEnd))}`)),
+    };
+  if (id === 'highlight' && d.highlight !== null) {
+    const h = d.items.find((i) => i.isHighlight);
+    const result = RESULT[h?.outcome ?? 'missed'] ?? 'not done';
+    return { value: result, rows: h ? [row(h, result)] : [] };
+  }
+  return undefined;
 }

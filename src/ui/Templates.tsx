@@ -429,7 +429,7 @@ function ActivitySheet({ lib, activity, save, close }: { lib: Library; activity?
       <TextInput style={s.input} value={name} onChangeText={setName} placeholder="Name, like Gym" placeholderTextColor={C.muted} accessibilityLabel="Activity name" />
       <View style={[s.input, { flexDirection: 'row', alignItems: 'center', paddingVertical: 0 }]}>
         <TextInput style={{ color: C.text, fontSize: 13.5, paddingVertical: 12, minWidth: 24 }} value={minutes} onChangeText={setMinutes} keyboardType="number-pad" accessibilityLabel="Default length in minutes" />
-        <Text style={s.body}> min</Text>
+        <Text style={s.body}>min</Text>
       </View>
       <ErrorText>{error}</ErrorText>
       <Kicker>Sound</Kicker>

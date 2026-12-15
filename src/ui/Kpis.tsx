@@ -1,23 +1,23 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react-native';
 import { useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
-import Svg, { Circle, Line, Path, Text as SvgText } from 'react-native-svg';
-import { addDays, formatMin, pickerMonth, weekday, weekStart, WEEKDAYS, type PlanDate } from '../core/calendar';
+import Svg, { Circle, Line, Path, Rect, Text as SvgText } from 'react-native-svg';
+import { systemClock } from '../adapters/systemClock';
+import { addDays, pickerMonth, weekday, weekStart, WEEKDAYS, type PlanDate } from '../core/calendar';
 import type { DayPlan } from '../core/plan';
 import type { Reflection } from '../core/repository';
-import { weekKpis, type KpiDay, type Slip, type WeekKpis } from '../core/stats';
+import { dayDetail, weekKpis, type KpiDay, type KpiId, type WeekKpis } from '../core/stats';
 import { repo } from './db';
 import { DAY_NAMES } from './fields';
 import { Kicker, Sheet, TAB_INSET } from './kit';
 import { C, R, s } from './theme';
 import { dayTitle } from './Today';
 
-export type KpiId = 'highlight' | 'tasks' | 'prayers' | 'hours';
+export type { KpiId };
 const COLOR: Record<KpiId, string> = { highlight: C.gold, tasks: C.green, prayers: C.purple, hours: C.orange };
 const ON_TIME = '#5b9cf5'; // F80: started on time, dashed blue
 const GRID = '#2a2e37';
 const LETTERS = ['S', 'S', 'M', 'T', 'W', 'T', 'F'];
-const cap = (w: string) => w[0].toUpperCase() + w.slice(1);
 
 // "Sat 5 to Fri 11 Dec"
 export const weekRange = (ws: PlanDate) => `${dayTitle(ws).replace(/ \w+$/, '')} to ${dayTitle(addDays(ws, 6))}`;
@@ -32,39 +32,16 @@ export function loadKpis(ws: PlanDate, until: PlanDate, openDates: PlanDate[], n
 }
 
 const peak = (days: KpiDay[], f: (d: KpiDay) => number) => Math.max(1, ...days.map(f));
+const even = (n: number) => Math.ceil(n / 2) * 2; // the top gridline carries a label when labels step by 2
 
-// F34: label, value, change and meaning of each KPI, with that week's line.
-function rows(k: WeekKpis) {
+// F34: the four tiles: label, core's value and "Last week" line, and that week's line.
+function tiles(k: WeekKpis) {
   const d = k.days;
   return [
-    { id: 'highlight', label: 'Highlight rate', value: `${k.highlight.done} of ${k.highlight.days} days`, change: k.highlight.change, notes: ['Your one thing, done'], line: d.map((x) => x.highlight), max: 1 },
-    {
-      id: 'tasks',
-      label: 'Tasks done',
-      value: `${k.tasks.done} of ${k.tasks.planned}`,
-      change: k.tasks.change,
-      notes: [`${k.tasks.onTime} started on time`, 'Prayers not included'],
-      line: d.map((x) => x.tasks && x.tasks.done),
-      max: peak(d, (x) => x.tasks?.planned ?? 0),
-    },
-    {
-      id: 'prayers',
-      label: 'Prayers on time',
-      value: `${k.prayers.onTime} of ${k.prayers.planned}`,
-      change: k.prayers.change,
-      notes: ['Started within 5 min'],
-      line: d.map((x) => x.prayers && x.prayers.onTime),
-      max: peak(d, (x) => x.prayers?.planned ?? 0),
-    },
-    {
-      id: 'hours',
-      label: 'Hours',
-      value: `${formatMin(k.hours.doneMin)} of ${formatMin(k.hours.plannedMin)}`,
-      change: k.hours.change,
-      notes: [k.hours.vsPlan, 'Hours done each day'],
-      line: d.map((x) => x.hours && x.hours.doneMin),
-      max: peak(d, (x) => Math.max(x.hours?.plannedMin ?? 0, x.hours?.doneMin ?? 0)),
-    },
+    { id: 'highlight', label: 'Highlight', shown: k.highlight, line: d.map((x) => x.highlight), max: 1 },
+    { id: 'tasks', label: 'Tasks done', shown: k.tasks, line: d.map((x) => x.tasks && x.tasks.done), max: peak(d, (x) => x.tasks?.planned ?? 0) },
+    { id: 'prayers', label: 'Prayers on time', shown: k.prayers, line: d.map((x) => x.prayers && x.prayers.onTime), max: peak(d, (x) => x.prayers?.planned ?? 0) },
+    { id: 'hours', label: 'Hours done', shown: k.hours, line: d.map((x) => x.hours && x.hours.doneMin), max: peak(d, (x) => Math.max(x.hours?.plannedMin ?? 0, x.hours?.doneMin ?? 0)) },
   ] as const;
 }
 
@@ -72,30 +49,32 @@ function rows(k: WeekKpis) {
 const runs = (values: (number | null)[]) =>
   values.reduce<number[][]>((out, v, i) => (v === null ? out : values[i - 1] == null ? [...out, [i]] : [...out.slice(0, -1), [...out.at(-1)!, i]]), []);
 
-// F34: this week's small line, Sat to today, shaded about 20% in its colour, breaking at gaps.
+// F34: this week's small line, Sat to today, shaded about 20% in its colour, breaking at gaps; as wide as its tile.
 function Spark({ values, max, color }: { values: (number | null)[]; max: number; color: string }) {
-  const W = 110;
-  const H = 44;
+  const [W, setW] = useState(0);
+  const H = 40;
   const x = (i: number) => 4 + (i * (W - 8)) / 6;
   const y = (v: number) => 4 + (1 - v / max) * (H - 8);
   const last = values.findLastIndex((v) => v !== null);
   return (
-    <View style={{ width: W }}>
-      <Svg width={W} height={H}>
-        {runs(values).map((r) =>
-          r.length === 1 ? (
-            <Circle key={r[0]} cx={x(r[0])} cy={y(values[r[0]]!)} r={2.5} fill={color} />
-          ) : (
-            <Path key={r[0]} d={r.map((i, n) => `${n ? 'L' : 'M'}${x(i)},${y(values[i]!)}`).join(' ') + ` L${x(r.at(-1)!)},${H} L${x(r[0])},${H} Z`} fill={color} fillOpacity={0.2} stroke="none" />
-          ),
-        )}
-        {runs(values)
-          .filter((r) => r.length > 1)
-          .map((r) => (
-            <Path key={`l${r[0]}`} d={r.map((i, n) => `${n ? 'L' : 'M'}${x(i)},${y(values[i]!)}`).join(' ')} stroke={color} strokeWidth={2} fill="none" />
-          ))}
-        {last >= 0 && <Circle cx={x(last)} cy={y(values[last]!)} r={4} fill={color} />}
-      </Svg>
+    <View onLayout={(e) => setW(e.nativeEvent.layout.width)}>
+      {W > 0 && (
+        <Svg width={W} height={H}>
+          {runs(values).map((r) =>
+            r.length === 1 ? (
+              <Circle key={r[0]} cx={x(r[0])} cy={y(values[r[0]]!)} r={2.5} fill={color} />
+            ) : (
+              <Path key={r[0]} d={r.map((i, n) => `${n ? 'L' : 'M'}${x(i)},${y(values[i]!)}`).join(' ') + ` L${x(r.at(-1)!)},${H} L${x(r[0])},${H} Z`} fill={color} fillOpacity={0.2} stroke="none" />
+            ),
+          )}
+          {runs(values)
+            .filter((r) => r.length > 1)
+            .map((r) => (
+              <Path key={`l${r[0]}`} d={r.map((i, n) => `${n ? 'L' : 'M'}${x(i)},${y(values[i]!)}`).join(' ')} stroke={color} strokeWidth={2} fill="none" />
+            ))}
+          {last >= 0 && <Circle cx={x(last)} cy={y(values[last]!)} r={4} fill={color} />}
+        </Svg>
+      )}
       <View style={[s.row, { justifyContent: 'space-between' }]}>
         <Text style={s.caption}>S</Text>
         <Text style={s.caption}>F</Text>
@@ -104,93 +83,105 @@ function Spark({ values, max, color }: { values: (number | null)[]; max: number;
   );
 }
 
-// F34 WK-1, F35 WK-2, F31 RF-7: the D22 KPI card. Lines only once the week has 2 final days.
-// This week reads "so far" unless `closed` (the weekly review); `onRow` opens a KPI's chart (F80, F82).
-export function KpiCard({ k, ws, today, onRow, closed }: { k: WeekKpis; ws: PlanDate; today: PlanDate; onRow?: (id: KpiId) => void; closed?: boolean }) {
+// F34 WK-1, F35 WK-2, F31 RF-7: the D22 KPIs as four tiles, 2 by 2 (Q86 B). The kicker says which days ("So far,
+// Sat to Thu"), focus on its right. Lines only when core says so. This week reads "so far" unless `closed` (the
+// weekly review); `onTile` opens a KPI's chart (F80, F82).
+export function KpiCard({ k, ws, today, onTile, closed }: { k: WeekKpis; ws: PlanDate; today: PlanDate; onTile?: (id: KpiId) => void; closed?: boolean }) {
   const current = !closed && ws === weekStart(today);
-  const foot = [k.focus !== null && `Focus ${k.focus.toFixed(1)} of 5`, current ? 'each line is this week, Sat to today' : 'each line is that week, Sat to Fri', onRow && 'tap a row for its chart'];
+  const t = tiles(k);
+  const tile = (r: (typeof t)[number]) => (
+    <Pressable
+      key={r.id}
+      accessibilityRole={onTile ? 'button' : undefined}
+      accessibilityLabel={`${r.label}, ${r.shown.value}, ${r.shown.last}`}
+      disabled={!onTile}
+      onPress={() => onTile?.(r.id)}
+      style={{ flex: 1, backgroundColor: C.s1, borderWidth: 1, borderColor: C.s2, borderRadius: R.card, padding: 14, gap: 2 }}
+    >
+      <Text style={[s.body, { color: C.muted, fontSize: 14 }]}>{r.label}</Text>
+      <Text style={[s.title, { fontSize: 22 }]} numberOfLines={1} adjustsFontSizeToFit>
+        {r.shown.value}
+      </Text>
+      <Text style={[s.body, { color: C.muted, fontSize: 14 }]} numberOfLines={1} adjustsFontSizeToFit>
+        {r.shown.last}
+      </Text>
+      {k.lines && <Spark values={r.line} max={r.max} color={COLOR[r.id]} />}
+    </Pressable>
+  );
   return (
-    <View style={[s.card, { padding: 16, gap: 14 }]}>
-      <Kicker>{current ? `So far · day ${WEEKDAYS.indexOf(weekday(today)) + 1} of 7` : weekRange(ws)}</Kicker>
-      {rows(k).map((r) => (
-        <Pressable key={r.id} accessibilityRole={onRow ? 'button' : undefined} disabled={!onRow} onPress={() => onRow?.(r.id)} style={[s.row, { flexWrap: 'nowrap', alignItems: 'flex-start' }]}>
-          <View style={{ flex: 1, gap: 2 }}>
-            <Text style={[s.body, { color: C.muted, fontSize: 15 }]}>{r.label}</Text>
-            <Text style={[s.title, { fontSize: 24 }]}>{r.value}</Text>
-            {!!r.change && <Text style={[s.body, { fontSize: 15, color: r.change.startsWith('down') ? C.orange : C.muted }]}>{r.change}</Text>}
-            {r.notes.map((n) => (
-              <Text key={n} style={[s.body, { fontSize: 15, color: C.muted }]}>
-                {n}
-              </Text>
-            ))}
-          </View>
-          {k.lines && <Spark values={r.line} max={r.max} color={COLOR[r.id]} />}
-        </Pressable>
-      ))}
-      <Text style={[s.body, { fontSize: 15, color: C.muted }]}>{foot.filter(Boolean).join(' · ')}</Text>
+    <View style={{ gap: 10 }}>
+      <View style={[s.row, { justifyContent: 'space-between' }]}>
+        <Kicker>{current ? `So far, Sat to ${DAY_NAMES[weekday(today)].slice(0, 3)}` : weekRange(ws)}</Kicker>
+        {k.focus !== null && <Text style={[s.body, { color: C.muted, fontSize: 15 }]}>{`Focus ${k.focus.toFixed(1)} of 5`}</Text>}
+      </View>
+      <View style={{ flexDirection: 'row', gap: 10 }}>{t.slice(0, 2).map(tile)}</View>
+      <View style={{ flexDirection: 'row', gap: 10 }}>{t.slice(2).map(tile)}</View>
     </View>
   );
 }
 
 type Series = { label: string; values: (number | null)[]; color: string; dashed?: boolean; shaded?: boolean };
 
-// F80, F82: one week, one value per day. Gridlines on every y step and every day, so each point sits on a
-// crossing; planned grey, done shaded, on time dashed. Never a running total.
-function DayChart({ series, max, step, yLabel, yTitle, today, ws, xTitle, onDay }: { series: Series[]; max: number; step: number; yLabel: (v: number) => string; yTitle: string; today: PlanDate; ws: PlanDate; xTitle: string; onDay?: (i: number) => void }) {
-  const W = 320;
-  const H = 200;
-  const [L, Rt, T, B] = [48, 312, 10, 156];
-  const x = (i: number) => L + 12 + (i * (Rt - L - 24)) / 6;
+// F80, F82, F83: one week, one value per day. A thin gridline on every unit and every day, so the cells can be
+// counted; y labels only at `label`'s steps. Planned grey, done shaded, on time dashed. Never a running total.
+// A tapped day is focused: dashed guide, ringed points, its letter in a pill. Day columns are at least 44pt.
+function DayChart({ series, max, unit, label, yTitle, today, ws, xTitle, focus, onDay }: { series: Series[]; max: number; unit: number; label: (v: number) => string; yTitle: string; today: PlanDate; ws: PlanDate; xTitle: string; focus?: number; onDay: (i: number) => void }) {
+  const [W, setW] = useState(0);
+  const [L, T, B, H] = [34, 12, 158, 204];
+  const col = (W - L) / 7;
+  const x = (i: number) => L + col * (i + 0.5);
   const y = (v: number) => B - (v / max) * (B - T);
-  const steps = Array.from({ length: Math.round(max / step) + 1 }, (_, n) => n * step);
-  const col = x(1) - x(0);
+  const grid = Array.from({ length: Math.round(max / unit) + 1 }, (_, n) => n * unit);
   const now = [0, 1, 2, 3, 4, 5, 6].findIndex((i) => addDays(ws, i) === today);
   const line = (v: (number | null)[], r: number[]) => r.map((i, n) => `${n ? 'L' : 'M'}${x(i)},${y(v[i]!)}`).join(' ');
   return (
-    <View>
-      <View style={{ width: '100%', aspectRatio: W / H }}>
-        <Svg width="100%" height="100%" viewBox={`0 0 ${W} ${H}`}>
-          {steps.map((v) => (
-            <Line key={`h${v}`} x1={L} x2={Rt} y1={y(v)} y2={y(v)} stroke={GRID} strokeWidth={1} />
-          ))}
-          {LETTERS.map((_, i) => (
-            <Line key={`v${i}`} x1={x(i)} x2={x(i)} y1={T} y2={B} stroke={GRID} strokeWidth={1} />
-          ))}
-          {steps.map((v) => (
-            <SvgText key={`t${v}`} x={L - 6} y={y(v) + 4} fontSize={11} fill={C.muted} textAnchor="end">
-              {yLabel(v)}
-            </SvgText>
-          ))}
-          <SvgText x={12} y={(T + B) / 2} fontSize={11} fill={C.muted} textAnchor="middle" transform={`rotate(-90 12 ${(T + B) / 2})`}>
-            {yTitle}
-          </SvgText>
-          {series
-            .filter((sr) => sr.shaded)
-            .flatMap((sr) => runs(sr.values).filter((r) => r.length > 1).map((r) => <Path key={`a${sr.label}${r[0]}`} d={`${line(sr.values, r)} L${x(r.at(-1)!)},${B} L${x(r[0])},${B} Z`} fill={sr.color} fillOpacity={0.2} />))}
-          {series.flatMap((sr) => [
-            ...runs(sr.values)
-              .filter((r) => r.length > 1)
-              .map((r) => <Path key={`l${sr.label}${r[0]}`} d={line(sr.values, r)} stroke={sr.color} strokeWidth={2.5} strokeDasharray={sr.dashed ? '6 4' : undefined} fill="none" />),
-            ...sr.values.map((v, i) => (v === null ? null : <Circle key={`d${sr.label}${i}`} cx={x(i)} cy={y(v)} r={3.5} fill={sr.color} />)),
-          ])}
-          {LETTERS.map((l, i) => (
-            <SvgText key={`x${i}`} x={x(i)} y={B + 18} fontSize={13} fill={i === now ? C.text : C.muted} fontWeight={i === now ? '700' : '400'} textAnchor="middle">
-              {l}
-            </SvgText>
-          ))}
-          <SvgText x={(L + Rt) / 2} y={B + 38} fontSize={12} fill={C.muted} textAnchor="middle">
-            {xTitle}
-          </SvgText>
-        </Svg>
-        {onDay && (
-          <View style={{ position: 'absolute', top: 0, bottom: 0, left: `${((x(0) - col / 2) / W) * 100}%`, width: `${((7 * col) / W) * 100}%`, flexDirection: 'row' }}>
-            {LETTERS.map((l, i) => (
-              <Pressable key={i} accessibilityRole="button" accessibilityLabel={DAY_NAMES[weekday(addDays(ws, i))]} onPress={() => onDay(i)} style={{ flex: 1 }} />
+    <View style={{ marginHorizontal: -12, gap: 8 }}>
+      <View style={{ height: H }} onLayout={(e) => setW(e.nativeEvent.layout.width)}>
+        {W > 0 && (
+          <Svg width={W} height={H}>
+            {grid.map((v) => (
+              <Line key={`h${v}`} x1={L} x2={W} y1={y(v)} y2={y(v)} stroke={GRID} strokeWidth={1} />
             ))}
-          </View>
+            {LETTERS.map((_, i) => (
+              <Line key={`v${i}`} x1={x(i)} x2={x(i)} y1={T} y2={B} stroke={GRID} strokeWidth={1} />
+            ))}
+            {grid.map((v) => (
+              <SvgText key={`t${v}`} x={L - 6} y={y(v) + 4} fontSize={11} fill={C.muted} textAnchor="end">
+                {label(v)}
+              </SvgText>
+            ))}
+            <SvgText x={8} y={(T + B) / 2} fontSize={11} fill={C.muted} textAnchor="middle" transform={`rotate(-90 8 ${(T + B) / 2})`}>
+              {yTitle}
+            </SvgText>
+            {series
+              .filter((sr) => sr.shaded)
+              .flatMap((sr) => runs(sr.values).filter((r) => r.length > 1).map((r) => <Path key={`a${sr.label}${r[0]}`} d={`${line(sr.values, r)} L${x(r.at(-1)!)},${B} L${x(r[0])},${B} Z`} fill={sr.color} fillOpacity={0.2} />))}
+            {focus !== undefined && <Line x1={x(focus)} x2={x(focus)} y1={T - 6} y2={B + 4} stroke={C.text} strokeWidth={1.5} strokeDasharray="3 3" />}
+            {series.flatMap((sr) => [
+              ...runs(sr.values)
+                .filter((r) => r.length > 1)
+                .map((r) => <Path key={`l${sr.label}${r[0]}`} d={line(sr.values, r)} stroke={sr.color} strokeWidth={2.5} strokeDasharray={sr.dashed ? '6 4' : undefined} fill="none" />),
+              ...sr.values.map((v, i) => (v === null ? null : <Circle key={`d${sr.label}${i}`} cx={x(i)} cy={y(v)} r={i === focus ? 5 : 3.5} fill={sr.color} />)),
+              focus !== undefined && sr.values[focus] !== null ? <Circle key={`r${sr.label}`} cx={x(focus)} cy={y(sr.values[focus]!)} r={10} stroke={sr.color} strokeWidth={2.5} fill="none" /> : null,
+            ])}
+            {focus !== undefined && <Rect x={x(focus) - 13} y={B + 5} width={26} height={22} rx={11} fill={C.text} />}
+            {LETTERS.map((l, i) => (
+              <SvgText key={`x${i}`} x={x(i)} y={B + 21} fontSize={13} fill={i === focus ? C.bg : i === now ? C.text : C.muted} fontWeight={i === now || i === focus ? '700' : '400'} textAnchor="middle">
+                {l}
+              </SvgText>
+            ))}
+            <SvgText x={(L + W) / 2} y={B + 42} fontSize={12} fill={C.muted} textAnchor="middle">
+              {xTitle}
+            </SvgText>
+          </Svg>
         )}
+        <View style={{ position: 'absolute', top: 0, bottom: 0, left: L, right: 0, flexDirection: 'row' }}>
+          {LETTERS.map((l, i) => (
+            <Pressable key={i} accessibilityRole="button" accessibilityState={{ selected: i === focus }} accessibilityLabel={DAY_NAMES[weekday(addDays(ws, i))]} onPress={() => onDay(i)} style={{ flex: 1 }} />
+          ))}
+        </View>
       </View>
-      <View style={[s.row, { gap: 14 }]}>
+      <View style={[s.row, { gap: 14, paddingHorizontal: 12 }]}>
         {series.map((sr) => (
           <View key={sr.label} style={[s.row, { gap: 6 }]}>
             <Svg width={16} height={4}>
@@ -204,13 +195,11 @@ function DayChart({ series, max, step, yLabel, yTitle, today, ws, xTitle, onDay 
   );
 }
 
-// "skipped · Overplanned", "missed", "done, 20 min late"
-const slipText = (sl: Slip) => (sl.outcome === 'done' ? `done, ${formatMin(sl.lateMin!)} late` : [sl.outcome, sl.reason && cap(sl.reason)].filter(Boolean).join(' · '));
-
-// F80 WK-6 Tasks done, F82 WK-6b Highlight, Prayers, Hours: one KPI per screen, pushed from its row; Back
-// returns to the week. Tasks: tap a day for what slipped that day.
+// F80 WK-6 Tasks done, F82 WK-6b Highlight, Prayers, Hours, F83 WK-6c a day tapped: one KPI per screen, pushed from
+// its tile; Back returns to the week. Tapping a day focuses it and lists core's detail for that day; tapping it
+// again clears the focus, another day moves it.
 export function KpiScreen({ id, k, ws, today, back }: { id: KpiId; k: WeekKpis; ws: PlanDate; today: PlanDate; back: () => void }) {
-  const [picked, setPicked] = useState(() => k.days.findIndex((d) => d.date === k.worstDay));
+  const [focus, setFocus] = useState<number>();
   const d = k.days;
   const rest = d.filter((x) => repo.restDays().includes(x.date)).map((x) => DAY_NAMES[weekday(x.date)].slice(0, 3));
   const xTitle = `Day, Sat to Fri${id !== 'prayers' && rest.length ? ` (${rest.join(', ')} rest)` : ''}`;
@@ -222,8 +211,8 @@ export function KpiScreen({ id, k, ws, today, back }: { id: KpiId; k: WeekKpis; 
       heads: [[`${k.highlight.done} of ${k.highlight.days}`, 'days done']],
       series: [{ label: 'Done', values: d.map((x) => x.highlight), color: COLOR.highlight, shaded: true }],
       max: 1,
-      step: 0.5,
-      yLabel: (v: number) => (v === 1 ? 'yes' : v ? 'partly' : 'none'),
+      unit: 0.5,
+      label: (v: number) => (v === 1 ? 'yes' : v ? 'part' : 'no'),
       yTitle: 'Done',
     },
     tasks: {
@@ -233,34 +222,35 @@ export function KpiScreen({ id, k, ws, today, back }: { id: KpiId; k: WeekKpis; 
         [`${k.tasks.onTime} of ${k.tasks.done}`, 'started on time'],
       ],
       series: [grey('Planned', d.map((x) => x.tasks && x.tasks.planned)), { label: 'Done', values: d.map((x) => x.tasks && x.tasks.done), color: COLOR.tasks, shaded: true }, { label: 'Started on time', values: d.map((x) => x.tasks && x.tasks.onTime), color: ON_TIME, dashed: true }],
-      max: peak(d, (x) => x.tasks?.planned ?? 0),
-      step: 1,
-      yLabel: String,
+      max: even(peak(d, (x) => x.tasks?.planned ?? 0)),
+      unit: 1,
+      label: (v: number) => (v % 2 ? '' : String(v)),
       yTitle: 'Tasks',
     },
     prayers: {
       title: 'Prayers on time',
       heads: [
+        [`${k.prayers.onTime} of ${k.prayers.planned}`, 'on time'],
         [`${k.prayers.done} of ${k.prayers.planned}`, 'prayed'],
-        [`${k.prayers.onTime} of ${k.prayers.done}`, 'on time'],
       ],
-      series: [grey('Planned', d.map((x) => x.prayers && x.prayers.planned)), { label: 'Done', values: d.map((x) => x.prayers && x.prayers.done), color: COLOR.prayers, shaded: true }, { label: 'On time', values: d.map((x) => x.prayers && x.prayers.onTime), color: ON_TIME, dashed: true }],
+      series: [grey('Planned', d.map((x) => x.prayers && x.prayers.planned)), { label: 'Prayed', values: d.map((x) => x.prayers && x.prayers.done), color: COLOR.prayers, shaded: true }, { label: 'On time', values: d.map((x) => x.prayers && x.prayers.onTime), color: ON_TIME, dashed: true }],
       max: peak(d, (x) => x.prayers?.planned ?? 0),
-      step: 1,
-      yLabel: String,
+      unit: 1,
+      label: (v: number) => (v === 0 || v === peak(d, (x) => x.prayers?.planned ?? 0) ? String(v) : ''),
       yTitle: 'Prayers',
     },
     hours: {
-      title: 'Hours',
-      heads: [[`${formatMin(k.hours.doneMin)} of ${formatMin(k.hours.plannedMin)}`, 'done']],
+      title: 'Hours done',
+      heads: [[k.hours.value, 'done']],
       series: [grey('Planned', d.map((x) => x.hours && x.hours.plannedMin / 60)), { label: 'Done', values: d.map((x) => x.hours && x.hours.doneMin / 60), color: COLOR.hours, shaded: true }],
-      max: Math.ceil(peak(d, (x) => Math.max(x.hours?.plannedMin ?? 0, x.hours?.doneMin ?? 0)) / 60),
-      step: 1,
-      yLabel: (v: number) => `${v} h`,
+      max: even(peak(d, (x) => Math.max(x.hours?.plannedMin ?? 0, x.hours?.doneMin ?? 0)) / 60),
+      unit: 1,
+      label: (v: number) => (v % 2 ? '' : `${v}h`),
       yTitle: 'Hours',
     },
   }[id];
-  const day = d[picked];
+  const day = focus === undefined ? undefined : d[focus];
+  const detail = day && dayDetail(day, id, systemClock.timeZone);
   return (
     <ScrollView style={{ backgroundColor: C.bg }} contentContainerStyle={[s.screen, { paddingBottom: TAB_INSET }]}>
       <View>
@@ -285,19 +275,19 @@ export function KpiScreen({ id, k, ws, today, back }: { id: KpiId; k: WeekKpis; 
             {DAY_NAMES[weekday(k.worstDay!)]}: {worst.done} of {worst.planned} done, {worst.onTime} started on time.
           </Text>
         )}
-        <DayChart series={chart.series} max={chart.max} step={chart.step} yLabel={chart.yLabel} yTitle={chart.yTitle} today={today} ws={ws} xTitle={xTitle} onDay={id === 'tasks' ? setPicked : undefined} />
-        {id === 'tasks' && day?.tasks && (
+        <DayChart {...chart} today={today} ws={ws} xTitle={xTitle} focus={focus} onDay={(i) => setFocus(i === focus ? undefined : i)} />
+        {day && detail && (
           <>
-            <Kicker>{dayTitle(day.date)}</Kicker>
-            {day.slipped.length ? (
-              day.slipped.map((sl, n) => (
-                <View key={n} style={[s.row, { justifyContent: 'space-between', paddingVertical: 10, borderTopWidth: n ? 1 : 0, borderTopColor: C.s2 }]}>
-                  <Text style={[s.body, { fontSize: 16 }]}>{sl.title}</Text>
-                  <Text style={[s.body, { fontSize: 16, color: C.muted }]}>{slipText(sl)}</Text>
+            <Kicker>{`${dayTitle(day.date)} · ${detail.value}`}</Kicker>
+            {detail.rows.length ? (
+              detail.rows.map((r, n) => (
+                <View key={n} style={[s.row, { flexWrap: 'nowrap', justifyContent: 'space-between', paddingVertical: 10, borderTopWidth: n ? 1 : 0, borderTopColor: C.s2 }]}>
+                  <Text style={[s.body, { fontSize: 16, flexShrink: 1 }]}>{r.title}</Text>
+                  <Text style={[s.body, { fontSize: 16, color: C.muted, textAlign: 'right', flexShrink: 1 }]}>{r.text}</Text>
                 </View>
               ))
             ) : (
-              <Text style={[s.body, { color: C.muted }]}>Everything done on time.</Text>
+              <Text style={[s.body, { color: C.muted }]}>All on time</Text>
             )}
           </>
         )}

@@ -260,7 +260,7 @@ export default function Week({ onMenu }: { onMenu: () => void; version: number }
           body="Highlight rate, tasks done, prayers on time and hours appear after your first Reflect. Trend lines start after 2 full weeks."
         />
       ) : (
-        <KpiCard k={k} ws={ws} today={today} onRow={setChart} />
+        <KpiCard k={k} ws={ws} today={today} onTile={setChart} />
       )}
 
       {groups.length ? (

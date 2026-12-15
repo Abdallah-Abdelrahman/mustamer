@@ -102,14 +102,14 @@ function taskAlerts(item: PlanItem, input: PlannerInput): WantedNotification[] {
     const snoozed = plus(item.snoozedAt, SNOOZE_MIN);
     return [
       alert('snooze', n, snoozed, `${name} · now`, `Snoozed · ${now}`, n >= MAX_SNOOZES ? 'task-final' : 'task'),
-      alert('nudge', n, plus(snoozed, SNOOZE_MIN), nudge, 'Snoozed 10 min ago.', n >= MAX_SNOOZES ? 'task-final' : 'task'),
+      alert('nudge', n, plus(snoozed, SNOOZE_MIN), nudge, 'Snoozed 10min ago.', n >= MAX_SNOOZES ? 'task-final' : 'task'),
     ];
   }
   // A prayer has no heads-up: the adhan at its time, then the nudge [D75].
   return [
-    ...(prayer ? [] : [alert('headsup', 0, plus(start, -5), `${name} in 5 min`, item.isHighlight ? `${item.title} · ${range}` : `${range}${around}`)]),
+    ...(prayer ? [] : [alert('headsup', 0, plus(start, -5), `${name} in 5min`, item.isHighlight ? `${item.title} · ${range}` : `${range}${around}`)]),
     alert('start', 0, start, `${name} · now`, now, 'task'),
-    alert('nudge', 0, plus(start, 10), nudge, 'Started 10 min ago on your plan.', 'task'),
+    alert('nudge', 0, plus(start, 10), nudge, 'Started 10min ago on your plan.', 'task'),
   ];
 }
 
@@ -122,7 +122,7 @@ function reminders(input: PlannerInput): WantedNotification[] {
     let reflectAt = atLocal(p.date, time, tz);
     if (reflectAt < input.fajrOf(p.date)) reflectAt = atLocal(addDays(p.date, 1), time, tz);
     if (!input.reflectedDates.includes(p.date)) {
-      out.push({ id: `${p.date}:reflect:0`, kind: 'reflect', at: reflectAt, title: 'Time to reflect', body: "2 min to close today and pick tomorrow's Highlight.", soundId: sounds.reflect, category: 'reflect' });
+      out.push({ id: `${p.date}:reflect:0`, kind: 'reflect', at: reflectAt, title: 'Time to reflect', body: "2min to close today and pick tomorrow's Highlight.", soundId: sounds.reflect, category: 'reflect' });
       // F76: one more at 00:30 while the date is still open until Fajr; Reflect done removes both [D54].
       // Only within the heads-up horizon (tonight's), so far nights don't take budget slots [D17].
       const late = atLocal(addDays(p.date, 1), '00:30', tz);

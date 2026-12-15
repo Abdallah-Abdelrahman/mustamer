@@ -105,7 +105,7 @@ describe('end nudge [D50]', () => {
 
   test('a started task gets one nudge at start + length with Done / Still going, never the adhan', () => {
     expect(gym({ actualStart: at(today, '16:10') }).map((w) => [w.id, w.at.toISOString(), w.category, w.soundId, w.title, w.body])).toEqual([
-      [`${today}:16:00:end:0`, at(today, '16:40').toISOString(), 'task-end', 'S1', 'Task 16:00 · 30 min are up', 'Started 16:10. Tap Done when you finish.'],
+      [`${today}:16:00:end:0`, at(today, '16:40').toISOString(), 'task-end', 'S1', 'Task 16:00 · 30min are up', 'Started 16:10. Tap Done when you finish.'],
     ]);
     expect(gym({ actualStart: at(today, '16:10'), activityId: 'prayer-asr' })).toEqual([]);
   });

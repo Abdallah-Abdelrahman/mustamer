@@ -55,11 +55,11 @@ export function reflectDate(now: Date, timeZone: string, fajrOf: FajrOf): PlanDa
 export const isFinal = (date: PlanDate, reflectDone: boolean, now: Date, fajrOf: FajrOf): boolean =>
   reflectDone || now >= fajrOf(addDays(date, 1));
 
-// Every duration in UI text: "45 min", "1 h 30 min", "2 h" [D78, F9].
+// Every duration in UI text, no space before the unit: "45min", "1h 30min", "2h" [D78, F9].
 export const formatMin = (min: number): string => {
   const h = Math.floor(min / 60);
   const m = min % 60;
-  return h === 0 ? `${m} min` : m === 0 ? `${h} h` : `${h} h ${m} min`;
+  return h === 0 ? `${m}min` : m === 0 ? `${h}h` : `${h}h ${m}min`;
 };
 
 // F81 (D30): one month of the week picker. Each row is a Sat to Fri week; weeks from the one holding day 1 up to
