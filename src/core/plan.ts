@@ -74,6 +74,20 @@ function around(ctx: PlanContext, timing: AroundPrayer, i: PlanItem) {
   return { plannedStart: start, plannedEnd: new Date(start.getTime() + length * MIN) };
 }
 
+// D24 (F7): the Highlight is one item. An untouched copy of its activity (a template entry's item, or a one-off
+// "Only this <Weekday>") is dropped and the Highlight takes its entry, keeping its own time. A started or done
+// copy is kept, and so is a second entry of that activity on the same weekday. This also heals plans that already
+// have the duplicate.
+export function intoHighlight(plan: DayPlan): DayPlan {
+  const h = highlightOf(plan);
+  if (!h?.activityId) return plan;
+  const same = plan.items.filter((i) => i !== h && i.activityId === h.activityId && !i.unscheduled && untouched(i));
+  const entryId = h.entryId ?? same.find((i) => i.entryId)?.entryId;
+  const copies = same.filter((i) => !i.entryId || i.entryId === entryId);
+  if (!copies.length) return plan;
+  return { ...plan, items: plan.items.filter((i) => !copies.includes(i)).map((i) => (i === h ? { ...i, entryId } : i)) };
+}
+
 // (Re)apply the weekday template. Template items I haven't touched follow the template;
 // hand edits, the Highlight, moved and one-off tasks and anything started are kept [D25].
 export function syncTemplate(existing: DayPlan | undefined, ctx: PlanContext): DayPlan {
@@ -112,7 +126,7 @@ export function syncTemplate(existing: DayPlan | undefined, ctx: PlanContext): D
         },
       ];
     });
-  return { ...plan, items: [...kept, ...fromTemplate] };
+  return intoHighlight({ ...plan, items: [...kept, ...fromTemplate] });
 }
 
 // Moved tasks land unscheduled until I give them a time [D20].
@@ -299,5 +313,5 @@ export function everyWeek(plan: DayPlan, ctx: PlanContext, itemId: string, sound
   if (typeof r === 'string') return r;
   const items = plan.items.map((x) => (x.id === itemId ? { ...x, entryId: r.entryId, activityId: r.activityId } : x));
   const droppedEntryIds = r.entryId === i.entryId ? plan.droppedEntryIds : [...plan.droppedEntryIds, r.entryId];
-  return { lib: r.lib, plan: { ...plan, items, droppedEntryIds } };
+  return { lib: r.lib, plan: intoHighlight({ ...plan, items, droppedEntryIds }) };
 }

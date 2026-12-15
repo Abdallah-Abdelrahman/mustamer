@@ -28,15 +28,15 @@ import {
   type TemplateEntry,
 } from '../core/library';
 import { newItem, resolveClash, syncTemplate, type PlanItem, type Slot } from '../core/plan';
-import { aroundText, isBefore, prayerTimes, type Prayer, type Timing } from '../core/prayer';
+import { aroundText, prayerTimes, type Timing } from '../core/prayer';
 import { firstDay } from '../core/reflect';
 import type { Sound } from '../core/repository';
 import { BUILTIN_SOUNDS, IMPORT_NOTE } from '../core/sounds';
 import { repo } from './db';
-import { DAY_NAMES, DAY_OPTIONS, groupOnScreen, hhmm, PickSheet, PRAYERS } from './fields';
+import { DAY_NAMES, DAY_OPTIONS, groupOnScreen, hhmm, PickSheet } from './fields';
 import { Btn, Chip, confirm, EmptyState, ErrorText, Group, Header, Kicker, nextFreeSlot, Row, Segmented, Sheet, SlotPicker, TAB_INSET } from './kit';
 import { C, s } from './theme';
-import { ClashNote, offsetText } from './TaskSheet';
+import { AroundChoice, AroundRow, ClashNote, NO_AROUND, type Around } from './TaskSheet';
 import { dayTitle } from './Today';
 
 const DAY: Record<Weekday, string> = { sat: 'Sat', sun: 'Sun', mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri' };
@@ -284,10 +284,9 @@ export function PrayersCard({ lib, save }: { lib: Library; save?: Save }) {
   );
 }
 
-// Minutes typed into a small sheet (lengths and prayer offsets), with an optional before/after switch.
-function MinutesSheet({ title, value, after, onDone, onCancel }: { title: string; value: string; after?: boolean; onDone: (m: number, after: boolean) => void; onCancel: () => void }) {
+// Minutes typed into a small sheet: the Prayers block's lengths.
+function MinutesSheet({ title, value, onDone, onCancel }: { title: string; value: string; onDone: (m: number) => void; onCancel: () => void }) {
   const [v, setV] = useState(value);
-  const [a, setA] = useState(after ?? true);
   const [error, setError] = useState('');
   return (
     <Sheet
@@ -295,12 +294,11 @@ function MinutesSheet({ title, value, after, onDone, onCancel }: { title: string
       onCancel={onCancel}
       action={{
         label: 'Done',
-        onPress: () => (/^\d+$/.test(v) ? onDone(Number(v), a) : setError('Minutes must be a whole number.')),
+        onPress: () => (/^\d+$/.test(v) ? onDone(Number(v)) : setError('Minutes must be a whole number.')),
       }}
     >
       <TextInput style={s.input} value={v} onChangeText={setV} keyboardType="number-pad" autoFocus placeholder="Minutes" placeholderTextColor={C.muted} accessibilityLabel="Minutes" />
       <ErrorText>{error}</ErrorText>
-      {after !== undefined && <Segmented options={['before', 'after'] as const} value={a ? 'after' : 'before'} onChange={(x) => setA(x === 'after')} />}
     </Sheet>
   );
 }
@@ -463,18 +461,16 @@ function ActivitySheet({ lib, activity, save, close }: { lib: Library; activity?
 
 // F39 TP-3, F40 TP-3b: an activity, then a fixed time (the D79 picker) or minutes before/after a prayer,
 // with an optional length for this weekday only [S11-S14, D11, D12, D45]. F72, F73: a fixed time is checked
-// against that weekday's entries and prayers before Save [D79].
+// against that weekday's entries and prayers before Save [D79]. F39 (F67): Around a prayer uses the task sheet's
+// prayer chips, Starts/Ends row with the minutes wheel, length chips and summary line.
 function EntrySheet({ lib, day, entry, taken, save, close }: { lib: Library; day: Weekday; entry?: TemplateEntry; taken: [string, string][]; save: Save; close: () => void }) {
   const t = entry?.timing;
   const [activityId, setActivityId] = useState(entry?.activityId);
   const own = lib.activities.find((a) => a.id === activityId)?.defaultDurationMin;
-  const [prayerMode, setPrayerMode] = useState(typeof t === 'object');
-  const [prayer, setPrayer] = useState<Prayer>(typeof t === 'object' ? t.prayer : 'fajr');
+  const [around, setAround] = useState<Around>(typeof t === 'object' ? { on: true, timing: t } : NO_AROUND);
+  const prayerMode = around.on;
   const [fixed, setFixed] = useState(typeof t === 'string' ? t : '');
-  const [offset, setOffset] = useState(typeof t === 'object' ? Math.abs(t.offsetMin) : 0);
-  const [before, setBefore] = useState(typeof t === 'object' && isBefore(t));
   const [duration, setDuration] = useState(entry?.durationMin);
-  const [editing, setEditing] = useState<'offset' | 'length'>();
   const [error, setError] = useState('');
   const length = duration ?? own ?? 30;
   const check = checkFor(day);
@@ -491,7 +487,7 @@ function EntrySheet({ lib, day, entry, taken, save, close }: { lib: Library; day
   const submit = (sl?: Slot, slide: PlanItem[] = []) => {
     if (!activityId) return setError('Pick an activity.');
     if (!prayerMode && !fixed) return setError('Set a start time.');
-    const timing: Timing = prayerMode ? { prayer, offsetMin: offset, before: before || undefined } : sl ? hhmm(sl.start) : fixed;
+    const timing: Timing = prayerMode ? around.timing : sl ? hhmm(sl.start) : fixed;
     const fields = { weekday: day, activityId, timing, durationMin: duration && duration !== own ? duration : undefined };
     let next: Library | string = lib;
     for (const m of slide) if (typeof next !== 'string') next = updateEntry(next, m.entryId!, { timing: hhmm(m.plannedStart!) }, check);
@@ -519,34 +515,21 @@ function EntrySheet({ lib, day, entry, taken, save, close }: { lib: Library; day
         ))}
       </View>
       <Kicker>When</Kicker>
-      <Segmented options={['Fixed time', 'Around a prayer'] as const} value={prayerMode ? 'Around a prayer' : 'Fixed time'} onChange={(v) => setPrayerMode(v === 'Around a prayer')} />
-      {prayerMode ? (
-        <>
-          <View style={s.row}>
-            {PRAYERS.map(([p, name]) => (
-              <Chip key={p} label={name} on={prayer === p} onPress={() => setPrayer(p)} />
-            ))}
-          </View>
-          <Group>
-            <Row label={before ? 'Ends' : 'Starts'} value={offsetText({ prayer, offsetMin: offset, before })} valueColor={C.gold} onPress={() => setEditing('offset')} />
-            <Row label={`Length on ${DAY[day]}`} value={`${formatMin(length)}${own !== undefined ? ` (default ${formatMin(own)})` : ''}`} onPress={() => setEditing('length')} />
-          </Group>
-          <ErrorText>{error}</ErrorText>
-        </>
-      ) : (
-        <SlotPicker
-          start={fixed}
-          length={length}
-          own={own}
-          suggest={nextFreeSlot('06:00', taken)}
-          error={error}
-          onChange={(st, len) => {
-            setFixed(st);
-            setDuration(len);
-            setError('');
-          }}
-        />
-      )}
+      <AroundChoice value={around} onChange={setAround} />
+      <SlotPicker
+        start={prayerMode ? hhmm(startAt(lib, check, around.timing, length)) : fixed}
+        length={length}
+        own={own}
+        suggest={nextFreeSlot('06:00', taken)}
+        error={error}
+        day={prayerMode ? DAY[day] : undefined}
+        startRow={prayerMode ? <AroundRow value={around} onChange={setAround} /> : undefined}
+        onChange={(st, len) => {
+          if (!prayerMode) setFixed(st);
+          setDuration(len);
+          setError('');
+        }}
+      />
       {clash && (
         <ClashNote
           plan={week}
@@ -567,30 +550,6 @@ function EntrySheet({ lib, day, entry, taken, save, close }: { lib: Library; day
           onPress={() => {
             save(removeEntry(lib, entry.id));
             close();
-          }}
-        />
-      )}
-      {editing === 'offset' && (
-        <MinutesSheet
-          title={before ? 'Ends' : 'Starts'}
-          value={String(offset)}
-          after={!before}
-          onCancel={() => setEditing(undefined)}
-          onDone={(m, after) => {
-            setOffset(m);
-            setBefore(!after);
-            setEditing(undefined);
-          }}
-        />
-      )}
-      {editing === 'length' && (
-        <MinutesSheet
-          title={`Length on ${DAY[day]}`}
-          value={String(length)}
-          onCancel={() => setEditing(undefined)}
-          onDone={(m) => {
-            setDuration(m);
-            setEditing(undefined);
           }}
         />
       )}

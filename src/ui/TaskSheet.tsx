@@ -5,7 +5,7 @@ import { ActionSheetIOS, Text, TextInput, View } from 'react-native';
 import { applyEvent } from '../core/actions';
 import { addDays, formatMin, weekday, type PlanDate } from '../core/calendar';
 import { liveActivities, saveOneOff, startAt } from '../core/library';
-import { addMoved, addTask, applySlide, asksEveryWeek, editTask, everyWeek, HIGHLIGHT_TIME_ERROR, highlightStart, highlightTimeError, newItem, plannedOf, removeTask, resolveClash, setHighlight, type Clash, type DayPlan, type PlanContext, type PlanItem, type Slot } from '../core/plan';
+import { addMoved, addTask, applySlide, asksEveryWeek, editTask, everyWeek, HIGHLIGHT_TIME_ERROR, highlightStart, highlightTimeError, intoHighlight, newItem, plannedOf, removeTask, resolveClash, setHighlight, type Clash, type DayPlan, type PlanContext, type PlanItem, type Slot } from '../core/plan';
 import { aroundText, isBefore, type AroundPrayer, type Prayer } from '../core/prayer';
 import { BUILTIN_SOUNDS } from '../core/sounds';
 import { repo } from './db';
@@ -67,7 +67,7 @@ export function TaskSheet({ day, ctx, item, close }: { day: Day; ctx: PlanContex
     ActionSheetIOS.showActionSheetWithOptions(
       { title: `Save ${title.trim()}`, message: `Only this ${name}, or every ${name} from now on?`, options: [`Only this ${name}`, `Every ${name}`, 'Cancel'], cancelButtonIndex: 2, tintColor: C.gold },
       (i) => {
-        if (i === 0) return done(day.save(next));
+        if (i === 0) return done(day.save(intoHighlight(next))); // D24: never a second Highlight item
         if (i !== 1) return; // Cancel: back to the sheet
         const r = everyWeek(next, ctx, item?.id ?? next.items.at(-1)!.id, repo.settings()!.defaultSounds.task);
         if (typeof r === 'string') return done(r);

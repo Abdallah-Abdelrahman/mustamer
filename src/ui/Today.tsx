@@ -258,8 +258,9 @@ const NowLine = () => (
   </View>
 );
 
-// F7: when due, Start then a gold Done that stays until tapped, like the timeline rows [D50]. Reflect passes no onAct.
-export function HighlightCard({ item, onPress, onAct }: { item: PlanItem; onPress?: () => void; onAct?: () => void }) {
+// F7 TD-1 (D24): the gold card pinned at the top shows the Highlight's time and state, with no buttons; Start and
+// Done are on its timeline row. Reflect passes no state.
+export function HighlightCard({ item, onPress, state }: { item: PlanItem; onPress?: () => void; state?: 'due' | 'started' }) {
   return (
     <Pressable accessibilityRole={onPress ? 'button' : undefined} disabled={!onPress} onPress={onPress} style={[s.card, { borderWidth: 1, borderColor: C.gold, backgroundColor: C.gold_dim, gap: 4 }]}>
       <View style={[s.row, { justifyContent: 'space-between' }]}>
@@ -269,16 +270,11 @@ export function HighlightCard({ item, onPress, onAct }: { item: PlanItem; onPres
         </View>
         {item.plannedStart && <Text style={{ color: C.gold, fontSize: 12 }}>{range(item)}</Text>}
       </View>
-      <View style={[s.row, { justifyContent: 'space-between', flexWrap: 'nowrap' }]}>
-        <View style={{ flex: 1, gap: 2 }}>
-          <View style={s.row}>
-            <Text style={[s.section, { fontSize: 18 }]}>{item.title}</Text>
-            {item.outcome === 'done' && <Tag kind="done" label="Done" />}
-          </View>
-          {onAct && <Text style={s.caption}>{item.actualStart ? `in progress · since ${hhmm(item.actualStart)}` : 'starts now'}</Text>}
-        </View>
-        {onAct && <Btn small kind={item.actualStart ? 'primary' : 'secondary'} title={item.actualStart ? 'Done' : 'Start'} onPress={onAct} />}
+      <View style={s.row}>
+        <Text style={[s.section, { fontSize: 18 }]}>{item.title}</Text>
+        {item.outcome === 'done' && <Tag kind="done" label="Done" />}
       </View>
+      {state && <Text style={s.caption}>{state === 'started' ? `in progress · since ${hhmm(item.actualStart!)}` : 'starts now'}</Text>}
     </Pressable>
   );
 }
@@ -302,7 +298,8 @@ function PlanTab({ day, onTemplates, onTomorrow }: TabProps) {
   const now = new Date();
   const highlight = highlightOf(plan);
   const flagged = overlaps(plan);
-  const timed = plan.items.filter((i) => !i.isHighlight && !i.unscheduled && i.plannedStart).sort((a, b) => +a.plannedStart! - +b.plannedStart!);
+  // D24 (F7): the Highlight is also a normal row at its time, with Start then Done.
+  const timed = plan.items.filter((i) => !i.unscheduled && i.plannedStart).sort((a, b) => +a.plannedStart! - +b.plannedStart!);
   const unscheduled = plan.items.filter((i) => i.unscheduled && !i.isHighlight);
   const rest = repo.restDays().includes(date);
   const nowAt = date === today ? timed.findIndex((i) => i.plannedStart! > now) : -2;
@@ -350,7 +347,7 @@ function PlanTab({ day, onTemplates, onTomorrow }: TabProps) {
         <HighlightCard
           item={highlight}
           onPress={edit(highlight)}
-          onAct={!closed && dueState(highlight, today, now) ? () => day.save(applyEvent(plan, { kind: highlight.actualStart ? 'done' : 'start', itemId: highlight.id, at: new Date() })) : undefined}
+          state={closed ? undefined : dueState(highlight, today, now)}
         />
       ) : empty || closed ? null : date === today ? (
         // F8: Reflect was skipped last night, so today's Highlight is picked here [S81, D56].
