@@ -1,7 +1,7 @@
 import { addDays, atLocal } from './calendar';
 import type { DayPlan, PlanItem } from './plan';
 import type { Reflection } from './repository';
-import { dayDetail, weekKpis, type KpiInput, type WeekKpis } from './stats';
+import { dayDetail, weekKpis, yAxis, type KpiInput, type WeekKpis } from './stats';
 
 // Week Sat 2026-12-12 .. Fri 2026-12-18; the week before starts Sat 2026-12-05.
 const tz = 'Africa/Cairo';
@@ -127,4 +127,18 @@ describe('weekly KPIs [D22]', () => {
     const w = weekKpis(input({ until: day(2), openDates: [day(2)], plans: all }));
     expect([w.highlight.value, w.highlight.last]).toEqual(['2 of 2 days', 'Last week 2 of 2']);
   });
+});
+
+test('a KPI chart has at most 4 y labels; the top rounds up to the step [D22, F82]', () => {
+  const labels = (peak: number) => {
+    const { step, top } = yAxis(peak);
+    return Array.from({ length: top / step + 1 }, (_, n) => n * step);
+  };
+  expect(labels(6)).toEqual([0, 2, 4, 6]);
+  expect(labels(12)).toEqual([0, 4, 8, 12]);
+  expect(labels(9)).toEqual([0, 3, 6, 9]);
+  expect(labels(7)).toEqual([0, 3, 6, 9]);
+  expect(labels(9.5)).toEqual([0, 4, 8, 12]); // hours with minutes
+  expect(labels(1)).toEqual([0, 1]);
+  expect(labels(40).length).toBe(4); // beyond the list, still 4
 });
