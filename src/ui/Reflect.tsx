@@ -40,6 +40,7 @@ import {
 import type { BadgeAward } from '../core/repository';
 import { CELEBRATION_SOUND } from '../core/sounds';
 import { weeklyStats } from '../core/stats';
+import { KpiCard, loadKpis } from './Kpis';
 import { repo } from './db';
 import { hhmm } from './fields';
 import { addMin, Btn, Chip, EmptyState, ErrorText, Group, Kicker, Row, Sheet, SlotPicker, Tag, TimeSheet } from './kit';
@@ -577,55 +578,24 @@ function TomorrowStep({ draft, ctx, set }: StepProps) {
   );
 }
 
-// F31 RF-7: the most recent Sat-Fri week, or this week on Friday; same numbers as Week [S51, S53, D22, D35].
+// F31 RF-7: the most recent Sat-Fri week, or this week on Friday: the Week tab's KPI card, then what was not
+// done and why [S51, S53, D22, D35].
 function ReviewStep({ draft }: StepProps) {
   const ws = reviewWeekStart(draft.date);
   const fri = addDays(ws, 6);
+  const today = localDate(new Date(), systemClock.timeZone);
   const plans = repo.plans(ws, fri).map((p) => (p.date === draft.date ? draft.plan : p));
-  const qiyam = [...repo.qiyam(ws, fri).filter((q) => q.planDate !== draft.date), ...draft.qiyam];
-  const st = weeklyStats({ weekStart: ws, until: fri, openDates: [], plans, qiyam, rest: new Set(repo.restDays()) });
+  const st = weeklyStats({ weekStart: ws, until: fri, openDates: [], plans, qiyam: [], rest: new Set(repo.restDays()) });
   const reasons = Object.entries(st.skipsByReason).sort((a, b) => b[1] - a[1]);
-  const top = Math.max(1, ...reasons.map(([, n]) => n));
-  const line = (label: string, value: string) => (
-    <View style={[s.row, { justifyContent: 'space-between' }]}>
-      <Text style={[s.body, { fontSize: 16 }]}>{label}</Text>
-      <Text style={[s.body, { fontSize: 16, fontWeight: '700' }]}>{value}</Text>
-    </View>
-  );
   return (
     <>
-      <View style={s.card}>
-        {line('Highlights done', `${st.highlightHits} / ${st.highlightDays}`)}
-        {line('Planned vs actual', `${formatMin(st.plannedMin)} / ${formatMin(st.actualMin)}`)}
-        {line('Qiyam', `${st.qiyamNights} of 7 nights`)}
-      </View>
+      <KpiCard k={loadKpis(ws, fri, [], { plan: draft.plan, focus: draft.focus })} ws={ws} today={today} closed />
       {reasons.length > 0 && (
-        <View style={s.card}>
-          <Kicker>Skips by reason</Kicker>
-          {reasons.map(([r, n]) => (
-            <View key={r} style={[s.row, { flexWrap: 'nowrap' }]}>
-              <Text style={[s.body, { width: 100 }]}>{cap(r)}</Text>
-              <View style={{ flex: 1, height: 6, borderRadius: 3, backgroundColor: C.s2, overflow: 'hidden' }}>
-                <View style={{ width: `${(n / top) * 100}%`, height: 6, backgroundColor: C.orange }} />
-              </View>
-              <Text style={[s.body, { width: 24, textAlign: 'right' }]}>{n}</Text>
-            </View>
-          ))}
+        <View style={[s.card, { padding: 16 }]}>
+          <Kicker>Not done, by reason</Kicker>
+          <Text style={[s.body, { fontSize: 16 }]}>{reasons.map(([r, n]) => `${cap(r)} ${n}`).join(' · ')}</Text>
         </View>
       )}
-      {st.mostSkipped.length > 0 && (
-        <View style={s.card}>
-          <Kicker>Most skipped</Kicker>
-          <Text style={s.body}>{st.mostSkipped.slice(0, 3).map((m) => `${m.title} ${m.count}x`).join(', ')}</Text>
-        </View>
-      )}
-      {st.movedOften.length > 0 && (
-        <View style={s.card}>
-          <Kicker>Moved 3+ times</Kicker>
-          <Text style={[s.body, { fontSize: 15 }]}>{st.movedOften.map((m) => m.title).join(', ')}</Text>
-        </View>
-      )}
-      <Text style={s.caption}>Adjust next week&apos;s templates in Templates.</Text>
     </>
   );
 }

@@ -6,14 +6,13 @@ import { refresh } from '../adapters/refresh';
 import { systemClock } from '../adapters/systemClock';
 import { badges, BADGES, loadHistory, type BadgeStatus } from '../core/badges';
 import { addDays, formatMin, isFinal, localDate, weekday, weekStart, type PlanDate } from '../core/calendar';
-import { highlightOf, type DayPlan } from '../core/plan';
+import { highlightOf } from '../core/plan';
 import { prayerTimes } from '../core/prayer';
 import { dueReview, firstDay, historyFrom, historyNeedsPage, reviewCounts, reviewWeekStart } from '../core/reflect';
-import type { QiyamEntry } from '../core/repository';
-import { weeklyStats } from '../core/stats';
 import { ActionTab } from './DayTabs';
 import { repo } from './db';
 import { Btn, EmptyState, Header, Kicker, Sheet, TAB_INSET } from './kit';
+import { KpiCard, KpiScreen, loadKpis, weekName, WeekPicker, weekRange, type KpiId } from './Kpis';
 import { C, R, s } from './theme';
 import { dayTitle, planOf } from './Today';
 
@@ -34,39 +33,6 @@ export function pendingReview(): PlanDate | undefined {
   const reviewed = repo.reviews();
   const due = weekday(today) === st.weeklyReviewDay && !reviewed.includes(today) ? today : dueReview(today, st.weeklyReviewDay, reviewed);
   return due && reviewCounts(due, firstDay(repo)) ? due : undefined;
-}
-
-// "Sat 5 to Fri 11 Dec"
-export const weekRange = (ws: PlanDate) => `${dayTitle(ws).replace(/ \w+$/, '')} to ${dayTitle(addDays(ws, 6))}`;
-
-// F34: the D22 numbers for one Sat-Fri week [S53]. The three headline rows, then the details that have something.
-export function StatsCard(p: { weekStart: PlanDate; until: PlanDate; openDates: PlanDate[]; plans: DayPlan[]; qiyam: QiyamEntry[] }) {
-  const st = weeklyStats({ ...p, rest: new Set(repo.restDays()) });
-  const items = p.plans.filter((d) => d.date <= p.until && !p.openDates.includes(d.date)).flatMap((d) => d.items);
-  const count = (o: string) => items.filter((i) => i.outcome === o).length;
-  const big = (label: string, value: string) => (
-    <View key={label} style={[s.row, { justifyContent: 'space-between' }]}>
-      <Text style={[s.body, { fontSize: 17 }]}>{label}</Text>
-      <Text style={[s.body, { fontSize: 17, fontWeight: '700' }]}>{value}</Text>
-    </View>
-  );
-  const small = (label: string, value: string) =>
-    value ? (
-      <Text key={label} style={s.caption}>
-        {label}: {value}
-      </Text>
-    ) : null;
-  return (
-    <View style={[s.card, { padding: 16, gap: 10 }]}>
-      {big('Highlights', `${st.highlightHits} / ${st.highlightDays}`)}
-      {big('Planned vs actual', `${formatMin(st.plannedMin)} / ${formatMin(st.actualMin)}`)}
-      {big('Skipped · missed', `${count('skipped')} · ${count('missed')}`)}
-      {small('Skips by reason', Object.entries(st.skipsByReason).map(([r, n]) => `${r} ${n}`).join(', '))}
-      {small('Most skipped', st.mostSkipped.slice(0, 3).map((m) => `${m.title} ${m.count}x`).join(', '))}
-      {small('Moved 3 or more times', st.movedOften.map((m) => `${m.title} ${m.moveCount}x`).join(', '))}
-      {small('Qiyam', st.qiyamNights ? `${st.qiyamNights} of 7 nights${st.qiyamMinutes.length ? ` · ${st.qiyamMinutes.map((q) => `${q.title} ${formatMin(q.minutes)}`).join(', ')}` : ''}` : '')}
-    </View>
-  );
 }
 
 const ICON: Record<string, LucideIcon> = {
@@ -147,6 +113,27 @@ function NightRow({ n, onPress }: { n: Night; onPress: () => void }) {
   );
 }
 
+// F34 WK-1: one week of nights, newest first, under its range and Highlight count ("3 of 5"; rest days left out).
+function WeekGroup({ ws, today, nights: list, open }: { ws: PlanDate; today: PlanDate; nights: Night[]; open: (d: PlanDate) => void }) {
+  const counted = list.filter((n) => !n.rest);
+  return (
+    <>
+      <View style={[s.row, { justifyContent: 'space-between' }]}>
+        <Kicker>{`${ws === weekStart(today) ? 'This week · ' : ''}${weekRange(ws)}`}</Kicker>
+        <View style={[s.row, { gap: 4 }]}>
+          <Star size={12} color={C.muted} />
+          <Kicker>{`${counted.filter((n) => n.highlight?.outcome === 'done').length} of ${counted.length}`}</Kicker>
+        </View>
+      </View>
+      <View style={{ backgroundColor: C.s1, borderRadius: R.card, overflow: 'hidden', marginTop: -1 }}>
+        {list.map((n) => (
+          <NightRow key={n.date} n={n} onPress={() => open(n.date)} />
+        ))}
+      </View>
+    </>
+  );
+}
+
 // F68 WK-5: one past date, read-only. That night's Reflect, then what happened, as in Action.
 function PastDay({ date, today, back }: { date: PlanDate; today: PlanDate; back: () => void }) {
   const plan = planOf(date);
@@ -195,24 +182,29 @@ function PastDay({ date, today, back }: { date: PlanDate; today: PlanDate; back:
   );
 }
 
-// F34 WK-1, F35 WK-2, F61 WK-4: this week's numbers so far, a waiting review on top, then the Reflect history,
-// paged per week into earlier weeks [S51-S54, D22]. Badges moved to their own screen (F69).
+// F34 WK-1, F35 WK-2, F61 WK-4: this week's KPIs so far, a waiting review on top, then the Reflect history by
+// week, paged into earlier weeks [S51-S54, D22]. Badges moved to their own screen (F69).
+// F81: the title picks another week (its KPIs and nights); F80, F82: a KPI row pushes its chart.
 // F34: pages also load by themselves until the list fills the screen or day 1 is in, so no touch is needed.
 // Re-renders on `version` (app refresh) without remounting, so an open sheet survives [F9].
 export default function Week({ onMenu }: { onMenu: () => void; version: number }) {
   const [, bump] = useState(0);
   const [reviewing, setReviewing] = useState(false);
   const [past, setPast] = useState<PlanDate>();
+  const [chart, setChart] = useState<KpiId>();
+  const [picking, setPicking] = useState(false);
+  const [picked, setPicked] = useState<PlanDate>(); // an earlier week; none is this week
   const now = new Date();
   const today = localDate(now, systemClock.timeZone);
-  const ws = weekStart(today);
+  const ws = picked ?? weekStart(today);
+  const current = !picked;
   const open = openDatesNow(now);
   const review = pendingReview();
   const rws = review && reviewWeekStart(review);
   const firstDays = !repo.reflections('0000-01-01', today).length;
   const first = firstDay(repo);
   const fromOf = (w: number) => historyFrom(today, w);
-  const more = (w: number) => !!first && fromOf(w) > first;
+  const more = (w: number) => current && !!first && fromOf(w) > first;
   // The next page: one more week, or more until a night shows up or day 1 is reached.
   const nextPage = (w: number) => {
     let n = w + 1;
@@ -220,11 +212,14 @@ export default function Week({ onMenu }: { onMenu: () => void; version: number }
     return n;
   };
   const [weeks, setWeeks] = useState(() => (nights(fromOf(1), today).length ? 1 : nextPage(1)));
-  const history = nights(fromOf(weeks), today);
+  const history = current ? nights(fromOf(weeks), today) : nights(ws, addDays(ws, 6));
+  const groups = [...new Set(history.map((n) => weekStart(n.date)))];
   const size = useRef({ screen: 0, content: 0 });
-  const fill = () => historyNeedsPage(today, weeks, first, size.current.content, size.current.screen) && setWeeks(nextPage(weeks));
+  const fill = () => more(weeks) && historyNeedsPage(today, weeks, first, size.current.content, size.current.screen) && setWeeks(nextPage(weeks));
+  const k = loadKpis(ws, current ? today : addDays(ws, 6), open);
 
   if (past) return <PastDay date={past} today={today} back={() => setPast(undefined)} />;
+  if (chart) return <KpiScreen id={chart} k={k} ws={ws} today={today} back={() => setChart(undefined)} />;
   return (
     <ScrollView
       style={{ backgroundColor: C.bg }}
@@ -242,14 +237,14 @@ export default function Week({ onMenu }: { onMenu: () => void; version: number }
         if (more(weeks) && e.contentOffset.y + e.layoutMeasurement.height >= e.contentSize.height - 300) setWeeks(nextPage(weeks));
       }}
     >
-      <Header kicker={weekRange(ws)} title="This week" onMenu={onMenu} />
+      <Header kicker={weekRange(ws)} title={weekName(ws, today)} onMenu={onMenu} onTitle={first ? () => setPicking(true) : undefined} />
 
       {review && rws && (
         // A review day without its review is offered here until done, with its own reminder [D35].
         <View style={{ backgroundColor: C.purple_dim, borderWidth: 1, borderColor: C.purple, borderRadius: R.card, padding: 16, gap: 6 }}>
           <Text style={[s.section, { color: C.purple }]}>Weekly review waiting</Text>
           <Text style={[s.body, { color: C.muted }]}>
-            {rws === ws ? 'This week' : 'Last week'}, {weekRange(rws)}
+            {rws === weekStart(today) ? 'This week' : 'Last week'}, {weekRange(rws)}
           </Text>
           <Btn small kind="purple" title="Review now" onPress={() => setReviewing(true)} style={{ marginTop: 6 }} />
         </View>
@@ -257,21 +252,25 @@ export default function Week({ onMenu }: { onMenu: () => void; version: number }
 
       {firstDays ? (
         // F61 WK-4: before the first Reflect
-        <EmptyState kind="card" icon={LayoutGrid} color={C.orange} title="Your week fills in tonight" body="Highlights, planned vs actual time and skips appear after your first Reflect." />
+        <EmptyState
+          kind="card"
+          icon={LayoutGrid}
+          color={C.orange}
+          title="Your week fills in tonight"
+          body="Highlight rate, tasks done, prayers on time and hours appear after your first Reflect. Trend lines start after 2 full weeks."
+        />
       ) : (
-        <StatsCard weekStart={ws} until={today} openDates={open} plans={repo.plans(ws, today)} qiyam={repo.qiyam(ws, today)} />
+        <KpiCard k={k} ws={ws} today={today} onRow={setChart} />
       )}
 
-      <Kicker>Reflect history</Kicker>
-      {history.length ? (
-        <View style={{ backgroundColor: C.s1, borderRadius: R.card, overflow: 'hidden', marginTop: -1 }}>
-          {history.map((n) => (
-            <NightRow key={n.date} n={n} onPress={() => setPast(n.date)} />
-          ))}
-        </View>
+      {groups.length ? (
+        groups.map((g) => <WeekGroup key={g} ws={g} today={today} nights={history.filter((n) => weekStart(n.date) === g)} open={setPast} />)
       ) : (
         // F61: first days
-        <EmptyState icon={Moon} color={C.purple} title="No nights yet" body="Each evening Reflect adds a line here: your Highlight, focus and note." />
+        <>
+          <Kicker>Reflect history</Kicker>
+          <EmptyState icon={Moon} color={C.purple} title="No nights yet" body="Each evening Reflect adds a line here: your Highlight, focus and note." />
+        </>
       )}
 
       {reviewing && review && rws && (
@@ -288,10 +287,21 @@ export default function Week({ onMenu }: { onMenu: () => void; version: number }
             },
           }}
         >
-          <Text style={[s.body, { color: C.muted }]}>{weekRange(rws)}</Text>
-          <StatsCard weekStart={rws} until={addDays(rws, 6)} openDates={open} plans={repo.plans(rws, addDays(rws, 6))} qiyam={repo.qiyam(rws, addDays(rws, 6))} />
+          <KpiCard k={loadKpis(rws, addDays(rws, 6), open)} ws={rws} today={today} closed />
           <Text style={s.caption}>Adjust next week in Templates, then close the week.</Text>
         </Sheet>
+      )}
+      {picking && first && (
+        <WeekPicker
+          first={first}
+          today={today}
+          value={ws}
+          onClose={() => setPicking(false)}
+          onOpen={(w) => {
+            setPicking(false);
+            setPicked(w === weekStart(today) ? undefined : w);
+          }}
+        />
       )}
     </ScrollView>
   );
