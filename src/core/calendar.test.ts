@@ -1,4 +1,4 @@
-import { atLocal, canStartAt, dayCutoff, formatMin, isFinal, pickerMonth, reflectDate, weekStart, weekday } from './calendar';
+import { atLocal, canStartAt, dayCutoff, formatHours, formatMin, isFinal, pickerMonth, reflectDate, weekStart, weekday } from './calendar';
 
 const tz = 'Africa/Cairo';
 const fajrOf = (date: string) => atLocal(date, '05:00', tz);
@@ -6,6 +6,7 @@ const at = (date: string, hhmm: string) => atLocal(date, hhmm, tz);
 
 test('durations read as h and min, no space before the unit [D78]', () => {
   expect([0, 45, 60, 90, 578].map(formatMin)).toEqual(['0min', '45min', '1h', '1h 30min', '9h 38min']);
+  expect([0, 29, 30, 2265, 1285].map(formatHours)).toEqual(['0h', '0h', '1h', '38h', '21h']); // F34: whole hours
 });
 
 test('weeks run Saturday to Friday', () => {

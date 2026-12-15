@@ -61,6 +61,8 @@ export const formatMin = (min: number): string => {
   const m = min % 60;
   return h === 0 ? `${m}min` : m === 0 ? `${h}h` : `${h}h ${m}min`;
 };
+// F34 (D22): the Hours tile in whole hours, rounded: "38h". Exact minutes stay in the chart.
+export const formatHours = (min: number): string => `${Math.round(min / 60)}h`;
 
 // F81 (D30): one month of the week picker. Each row is a Sat to Fri week; weeks from the one holding day 1 up to
 // this week can be picked. `prev` / `next` are the months the arrows go to, from day 1's month to this month.

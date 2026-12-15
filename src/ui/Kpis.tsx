@@ -3,10 +3,10 @@ import { useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import Svg, { Circle, Line, Path, Rect, Text as SvgText } from 'react-native-svg';
 import { systemClock } from '../adapters/systemClock';
-import { addDays, pickerMonth, weekday, weekStart, WEEKDAYS, type PlanDate } from '../core/calendar';
+import { addDays, formatMin, pickerMonth, weekday, weekStart, WEEKDAYS, type PlanDate } from '../core/calendar';
 import type { DayPlan } from '../core/plan';
 import type { Reflection } from '../core/repository';
-import { dayDetail, weekKpis, type KpiDay, type KpiId, type WeekKpis } from '../core/stats';
+import { dayDetail, weekKpis, yAxis, type KpiDay, type KpiId, type WeekKpis } from '../core/stats';
 import { repo } from './db';
 import { DAY_NAMES } from './fields';
 import { Kicker, Sheet, TAB_INSET } from './kit';
@@ -32,7 +32,11 @@ export function loadKpis(ws: PlanDate, until: PlanDate, openDates: PlanDate[], n
 }
 
 const peak = (days: KpiDay[], f: (d: KpiDay) => number) => Math.max(1, ...days.map(f));
-const even = (n: number) => Math.ceil(n / 2) * 2; // the top gridline carries a label when labels step by 2
+// D22 (F82): core's y axis, a label at each step and a gridline on every unit.
+const stepped = (top: number, fmt: (v: number) => string) => {
+  const a = yAxis(top);
+  return { max: a.top, unit: 1, label: (v: number) => (v % a.step ? '' : fmt(v)) };
+};
 
 // F34: the four tiles: label, core's value and "Last week" line, and that week's line.
 function tiles(k: WeekKpis) {
@@ -85,7 +89,8 @@ function Spark({ values, max, color }: { values: (number | null)[]; max: number;
 
 // F34 WK-1, F35 WK-2, F31 RF-7: the D22 KPIs as four tiles, 2 by 2 (Q86 B). The kicker says which days ("So far,
 // Sat to Thu"), focus on its right. Lines only when core says so. This week reads "so far" unless `closed` (the
-// weekly review); `onTile` opens a KPI's chart (F80, F82).
+// weekly review); `onTile` opens a KPI's chart (F80, F82). Every tile has the same fixed rows (label, value at 22
+// with no shrinking, "Last week", line at the bottom), so tiles side by side line up whatever the text.
 export function KpiCard({ k, ws, today, onTile, closed }: { k: WeekKpis; ws: PlanDate; today: PlanDate; onTile?: (id: KpiId) => void; closed?: boolean }) {
   const current = !closed && ws === weekStart(today);
   const t = tiles(k);
@@ -98,14 +103,18 @@ export function KpiCard({ k, ws, today, onTile, closed }: { k: WeekKpis; ws: Pla
       onPress={() => onTile?.(r.id)}
       style={{ flex: 1, backgroundColor: C.s1, borderWidth: 1, borderColor: C.s2, borderRadius: R.card, padding: 14, gap: 2 }}
     >
-      <Text style={[s.body, { color: C.muted, fontSize: 14 }]}>{r.label}</Text>
-      <Text style={[s.title, { fontSize: 22 }]} numberOfLines={1} adjustsFontSizeToFit>
+      <Text style={[s.body, { color: C.muted, fontSize: 14, lineHeight: 18, height: 18 }]}>{r.label}</Text>
+      <Text style={[s.title, { fontSize: 22, lineHeight: 28, height: 28 }]} numberOfLines={1}>
         {r.shown.value}
       </Text>
-      <Text style={[s.body, { color: C.muted, fontSize: 14 }]} numberOfLines={1} adjustsFontSizeToFit>
+      <Text style={[s.body, { color: C.muted, fontSize: 14, lineHeight: 18, height: 18 }]} numberOfLines={1} adjustsFontSizeToFit>
         {r.shown.last}
       </Text>
-      {k.lines && <Spark values={r.line} max={r.max} color={COLOR[r.id]} />}
+      {k.lines && (
+        <View style={{ marginTop: 'auto' }}>
+          <Spark values={r.line} max={r.max} color={COLOR[r.id]} />
+        </View>
+      )}
     </Pressable>
   );
   return (
@@ -223,9 +232,7 @@ export function KpiScreen({ id, k, ws, today, back }: { id: KpiId; k: WeekKpis; 
         [`${k.tasks.onTime} of ${k.tasks.done}`, 'started on time'],
       ],
       series: [grey('Planned', d.map((x) => x.tasks && x.tasks.planned)), { label: 'Done', values: d.map((x) => x.tasks && x.tasks.done), color: COLOR.tasks, shaded: true }, { label: 'Started on time', values: d.map((x) => x.tasks && x.tasks.onTime), color: ON_TIME, dashed: true }],
-      max: even(peak(d, (x) => x.tasks?.planned ?? 0)),
-      unit: 1,
-      label: (v: number) => (v % 2 ? '' : String(v)),
+      ...stepped(peak(d, (x) => x.tasks?.planned ?? 0), String),
       yTitle: 'Tasks',
     },
     prayers: {
@@ -242,11 +249,9 @@ export function KpiScreen({ id, k, ws, today, back }: { id: KpiId; k: WeekKpis; 
     },
     hours: {
       title: 'Hours done',
-      heads: [[k.hours.value, 'done']],
+      heads: [[`${formatMin(k.hours.doneMin)} of ${formatMin(k.hours.plannedMin)}`, 'done']], // exact; the tile rounds
       series: [grey('Planned', d.map((x) => x.hours && x.hours.plannedMin / 60)), { label: 'Done', values: d.map((x) => x.hours && x.hours.doneMin / 60), color: COLOR.hours, shaded: true }],
-      max: even(peak(d, (x) => Math.max(x.hours?.plannedMin ?? 0, x.hours?.doneMin ?? 0)) / 60),
-      unit: 1,
-      label: (v: number) => (v % 2 ? '' : `${v}h`),
+      ...stepped(peak(d, (x) => Math.max(x.hours?.plannedMin ?? 0, x.hours?.doneMin ?? 0)) / 60, (v) => `${v}h`),
       yTitle: 'Hours',
     },
   }[id];

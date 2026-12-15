@@ -1,4 +1,4 @@
-import { addDays, formatMin, localTime, type PlanDate } from './calendar';
+import { addDays, formatHours, formatMin, localTime, type PlanDate } from './calendar';
 import { highlightOf, type DayPlan, type Outcome, type PlanItem } from './plan';
 import type { QiyamEntry, Reflection } from './repository';
 
@@ -159,11 +159,18 @@ export function weekKpis(s: KpiInput): WeekKpis {
     highlight: { ...t.highlight, ...show(t.highlight, prev?.highlight, (x) => `${x.done} of ${x.days}`), value: `${t.highlight.done} of ${t.highlight.days} days` },
     tasks: { ...t.tasks, ...show(t.tasks, prev?.tasks, (x) => `${x.done} of ${x.planned}`) },
     prayers: { ...t.prayers, ...show(t.prayers, prev?.prayers, (x) => `${x.onTime} of ${x.planned}`) },
-    hours: { ...t.hours, ...show(t.hours, prev?.hours, (x) => `${formatMin(x.doneMin)} of ${formatMin(x.plannedMin)}`) },
+    hours: { ...t.hours, ...show(t.hours, prev?.hours, (x) => `${formatHours(x.doneMin)} of ${formatHours(x.plannedMin)}`) }, // F34: whole hours in the tile
     focus: focus.length ? focus.reduce((a, b) => a + b, 0) / focus.length : null,
     lines: dates.filter((d) => d <= s.until && !s.openDates.includes(d) && s.plans.some((p) => p.date === d)).length >= 2,
     worstDay: share(worst) < 1 ? worst.date : undefined,
   };
+}
+
+// D22 (F82): a KPI chart's y axis has at most 4 labels: 0, the top and up to 2 between. The step is the first
+// that needs 3 or fewer; the top rounds up to it (12h: 0, 4h, 8h, 12h). Gridlines stay on every unit.
+export function yAxis(peak: number): { step: number; top: number } {
+  const step = [1, 2, 3, 4, 5, 6, 10, 12].find((n) => peak / n <= 3) ?? Math.ceil(peak / 3);
+  return { step, top: Math.ceil(peak / step) * step };
 }
 
 // D22 (F80, F83): a tapped day's value and its list, with times. Tasks: not done or late; prayers: missed or late;
