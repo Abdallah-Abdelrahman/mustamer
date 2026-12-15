@@ -15,6 +15,9 @@ const naive = (date: PlanDate) => DateTime.fromISO(date, { zone: 'utc' });
 export const localDate = (instant: Date, timeZone: string): PlanDate =>
   DateTime.fromJSDate(instant, { zone: timeZone }).toISODate()!;
 
+// "06:12": the wall-clock time of an instant in a zone.
+export const localTime = (instant: Date, timeZone: string): string => DateTime.fromJSDate(instant, { zone: timeZone }).toFormat('HH:mm');
+
 export const addDays = (date: PlanDate, days: number): PlanDate =>
   naive(date).plus({ days }).toISODate()!;
 
