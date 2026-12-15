@@ -1,7 +1,7 @@
 import { addDays, atLocal } from './calendar';
 import type { DayPlan, PlanItem } from './plan';
 import type { Reflection } from './repository';
-import { weekKpis, type KpiInput } from './stats';
+import { dayDetail, weekKpis, type KpiInput, type WeekKpis } from './stats';
 
 // Week Sat 2026-12-12 .. Fri 2026-12-18; the week before starts Sat 2026-12-05.
 const tz = 'Africa/Cairo';
@@ -61,11 +61,6 @@ describe('weekly KPIs [D22]', () => {
       null,
     ]);
     expect(k.tasks).toMatchObject({ planned: 5, done: 2, onTime: 1 });
-    expect(k.days[0].slipped).toEqual([{ title: 'Read', outcome: 'done', reason: undefined, lateMin: 6 }]);
-    expect(k.days[2].slipped.map((s) => [s.title, s.outcome, s.reason])).toEqual([
-      ['Write', 'partly', undefined],
-      ['Email', 'skipped', 'overplanned'],
-    ]);
     expect(k.worstDay).toBe(day(2));
   });
 
@@ -76,7 +71,7 @@ describe('weekly KPIs [D22]', () => {
 
   test('Hours: planned vs done per day, a rest day is a gap', () => {
     expect(k.days.slice(0, 4).map((d) => d.hours)).toEqual([{ plannedMin: 180, doneMin: 180 }, null, { plannedMin: 180, doneMin: 0 }, { plannedMin: 120, doneMin: 60 }]);
-    expect(k.hours).toMatchObject({ plannedMin: 480, doneMin: 240, vsPlan: '4 h under plan' });
+    expect(k.hours).toMatchObject({ plannedMin: 480, doneMin: 240, value: '4h of 8h' });
   });
 
   test('Focus is the average nightly score; lines need 2 final days', () => {
@@ -85,10 +80,51 @@ describe('weekly KPIs [D22]', () => {
     expect(weekKpis(input({ until: day(0), plans: plans.slice(0, 1) })).lines).toBe(false); // one final day
   });
 
-  test('Change vs the same days of the week before, in plain words', () => {
+  test('Last week counts up to the same weekday; no data there reads "First week" [F34, Q86 B]', () => {
     const before = [plan(addDays(ws, -7), [done(addDays(ws, -7), 'Write', '09:00', 0, { isHighlight: true }), fajr(addDays(ws, -7), 0)]), plan(addDays(ws, -6), [done(addDays(ws, -6), 'Write', '09:00', 0, { isHighlight: true })])];
-    const c = weekKpis(input({ until: day(3), openDates: [day(3)], plans: [...before, ...plans], rest: new Set([day(1)]) }));
-    expect([c.highlight.change, c.tasks.change, c.prayers.change, c.hours.change]).toEqual(['down 1 on last week', 'same as last week', 'up 1 on last week', 'up 1 h on last week']);
-    expect(k.highlight.change).toBe(''); // no week before
+    const lastFri = plan(addDays(ws, -1), [done(addDays(ws, -1), 'Gym', '10:00')]); // after Tue: left out of "so far, Sat to Tue"
+    const c = weekKpis(input({ until: day(3), openDates: [day(3)], plans: [...before, lastFri, ...plans], rest: new Set([day(1)]) }));
+    const shown = (x: WeekKpis) => [x.highlight, x.tasks, x.prayers, x.hours].map((v) => [v.value, v.last]);
+    expect(shown(c)).toEqual([
+      ['1 of 2 days', 'Last week 2 of 2'],
+      ['2 of 5', 'Last week 2 of 2'],
+      ['2 of 4', 'Last week 1 of 1'],
+      ['4h of 8h', 'Last week 3h of 3h'],
+    ]);
+    // Only last Friday had a plan: nothing on Sat to Tue, so never "up N" from nothing.
+    expect(weekKpis(input({ until: day(3), openDates: [day(3)], plans: [lastFri, ...plans], rest: new Set([day(1)]) })).tasks.last).toBe('First week');
+    // A closed week compares with all of last week.
+    expect(weekKpis(input({ plans: [...before, lastFri, ...plans], rest: new Set([day(1)]) })).tasks.last).toBe('Last week 3 of 3');
+  });
+
+  test('a tapped day lists what slipped, with times; an empty list means all on time [F80, F83]', () => {
+    const rows = (n: number, id: Parameters<typeof dayDetail>[1]) => dayDetail(k.days[n], id, tz);
+    expect(rows(0, 'tasks')).toEqual({ value: '2 of 2 done', rows: [{ title: 'Read', text: '11:00 · done, 6min late' }] });
+    expect(rows(2, 'tasks')!.rows.map((r) => r.text)).toEqual(['09:00 · partly', '11:00 · skipped, Overplanned']);
+    expect(rows(2, 'prayers')).toEqual({ value: '0 of 1 prayed', rows: [{ title: 'Fajr', text: '05:00 · missed' }] });
+    expect(rows(3, 'prayers')!.rows).toEqual([{ title: 'Fajr', text: '05:00 · started 05:06, 6min late' }]);
+    expect(rows(1, 'prayers')!.rows).toEqual([]); // rest day, prayed on time
+    expect(rows(0, 'hours')!.rows[0]).toEqual({ title: 'Fajr', text: '05:00 · 1h of 1h' });
+    expect(rows(2, 'highlight')).toEqual({ value: 'partly', rows: [{ title: 'Write', text: '09:00 · partly' }] });
+    expect(rows(1, 'tasks')).toBeUndefined(); // a rest day is a gap
+  });
+
+  test('done with no recorded start is not on time, and the tapped day lists it [F80, F83]', () => {
+    const d = day(4);
+    const noStart = { outcome: 'done' as const };
+    const p = plan(d, [item(d, 'Fajr', '05:00', { activityId: 'prayer-fajr', ...noStart }), item(d, 'Write', '09:00', { isHighlight: true, ...noStart })]);
+    const w = weekKpis(input({ until: d, plans: [p] }));
+    expect(w.days[4].tasks).toEqual({ planned: 1, done: 1, onTime: 0 });
+    expect(w.days[4].prayers).toEqual({ planned: 1, done: 1, onTime: 0 });
+    expect(dayDetail(w.days[4], 'tasks', tz)!.rows).toEqual([{ title: 'Write', text: '09:00 · done, start not recorded' }]);
+    expect(dayDetail(w.days[4], 'prayers', tz)!.rows).toEqual([{ title: 'Fajr', text: '05:00 · done, start not recorded' }]);
+  });
+
+  test("the Highlight's Last week leaves out the same open weekdays [F34]", () => {
+    // Today is Mon (open); every other day, this week and last, is reflected with its Highlight done.
+    const hl = (d: string) => plan(d, [done(d, 'Write', '09:00', 0, { isHighlight: true })]);
+    const all = [-7, -6, -5, 0, 1, 2].map((n) => hl(day(n)));
+    const w = weekKpis(input({ until: day(2), openDates: [day(2)], plans: all }));
+    expect([w.highlight.value, w.highlight.last]).toEqual(['2 of 2 days', 'Last week 2 of 2']);
   });
 });

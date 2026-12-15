@@ -10,7 +10,7 @@ public class ActionQueueAppDelegate: ExpoAppDelegateSubscriber {
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
   ) -> Bool {
     let start = UNNotificationAction(identifier: "start", title: "Start", options: [], icon: UNNotificationActionIcon(systemImageName: "play.fill"))
-    let snooze = UNNotificationAction(identifier: "snooze", title: "Snooze 10 min", options: [], icon: UNNotificationActionIcon(systemImageName: "timer"))
+    let snooze = UNNotificationAction(identifier: "snooze", title: "Snooze 10min", options: [], icon: UNNotificationActionIcon(systemImageName: "timer"))
     let skip = UNNotificationAction(identifier: "skip", title: "Skip", options: [.destructive], icon: UNNotificationActionIcon(systemImageName: "xmark"))
     let done = UNNotificationAction(identifier: "done", title: "Done", options: [], icon: UNNotificationActionIcon(systemImageName: "checkmark"))
     let still = UNNotificationAction(identifier: "still", title: "Still going", options: [], icon: UNNotificationActionIcon(systemImageName: "alarm"))
@@ -24,7 +24,7 @@ public class ActionQueueAppDelegate: ExpoAppDelegateSubscriber {
       // a tap opens the Reflect flow; "Later" pushes tonight's reminder 30 min [D10]
       UNNotificationCategory(
         identifier: "reflect",
-        actions: [UNNotificationAction(identifier: "later", title: "Later (30 min)", options: [], icon: UNNotificationActionIcon(systemImageName: "clock"))],
+        actions: [UNNotificationAction(identifier: "later", title: "Later (30min)", options: [], icon: UNNotificationActionIcon(systemImageName: "clock"))],
         intentIdentifiers: []
       ),
       // F76: the 00:30 "still open until Fajr" reminder; Open brings the app up on that day's Reflect [D54]

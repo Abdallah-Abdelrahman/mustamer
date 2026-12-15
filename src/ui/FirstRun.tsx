@@ -93,7 +93,7 @@ export default function FirstRun({ onDone }: { onDone: () => void }) {
                 <Bell size={16} color={C.text} />
                 <Text style={s.headline}>Alerts for every task</Text>
               </View>
-              <Text style={[s.body, { color: C.muted }]}>5 min before, at the start, and one nudge if you haven&apos;t started. Start, Snooze and Skip work from the lock screen.</Text>
+              <Text style={[s.body, { color: C.muted }]}>5min before, at the start, and one nudge if you haven&apos;t started. Start, Snooze and Skip work from the lock screen.</Text>
             </View>
           </View>
         )}

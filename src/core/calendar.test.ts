@@ -4,8 +4,8 @@ const tz = 'Africa/Cairo';
 const fajrOf = (date: string) => atLocal(date, '05:00', tz);
 const at = (date: string, hhmm: string) => atLocal(date, hhmm, tz);
 
-test('durations read as h and min [D78]', () => {
-  expect([0, 45, 60, 90, 578].map(formatMin)).toEqual(['0 min', '45 min', '1 h', '1 h 30 min', '9 h 38 min']);
+test('durations read as h and min, no space before the unit [D78]', () => {
+  expect([0, 45, 60, 90, 578].map(formatMin)).toEqual(['0min', '45min', '1h', '1h 30min', '9h 38min']);
 });
 
 test('weeks run Saturday to Friday', () => {
