@@ -1,6 +1,6 @@
-import { atLocal } from './calendar';
+import { atLocal, localTime } from './calendar';
 import { seedLibrary, type Library } from './library';
-import { addTask, asksEveryWeek, buildPlan, editTask, everyWeek, highlightStart, intoHighlight, newItem, overlaps, resolveClash, setHighlight, syncTemplate, type DayPlan, type PlanContext } from './plan';
+import { addMoved, addOneOff, addTask, asksEveryWeek, buildPlan, editTask, everyWeek, highlightStart, newItem, overlaps, resolveClash, setHighlight, syncTemplate, type DayPlan, type PlanContext } from './plan';
 import { startAt } from './library';
 
 const tz = 'Africa/Cairo';
@@ -181,14 +181,35 @@ describe('the Highlight is never a duplicate', () => {
   // C11y set as the Highlight 06:00 to 07:30 before it was in the template.
   const picked = ok(setHighlight(syncTemplate(undefined, ctx(noEntry)), ctx(noEntry), { title: 'C11y', activityId: 'c11y', start: t('06:00'), end: t('07:30') }));
   const c11yItems = (p: DayPlan) => p.items.filter((i) => i.activityId === 'c11y');
+  const hhmmOf = (d: Date) => localTime(d, tz);
 
   test('Highlight first, then the template entry: one item, linked, keeping its own time', () => {
     const synced = syncTemplate(picked, ctx(withEntry));
     expect(c11yItems(synced).map((i) => [i.isHighlight, i.entryId, i.plannedStart])).toEqual([[true, 'e1', t('06:00')]]);
     expect(c11yItems(syncTemplate(synced, ctx(withEntry)))).toHaveLength(1); // stays one on every sync
-    // "Only this Saturday" with the same activity adds no second item.
-    const oneOff = ok(addTask(synced, ctx(withEntry), { title: 'C11y', activityId: 'c11y', start: t('18:00'), end: t('19:30') }, t('05:00')));
-    expect(c11yItems(intoHighlight(oneOff))).toHaveLength(1);
+  });
+
+  test('"Only this Saturday" and "Every Saturday" with the Highlight\'s activity add no second item', () => {
+    const task = { title: 'C11y', activityId: 'c11y', start: t('18:00'), end: t('19:30') };
+    expect(c11yItems(ok(addOneOff(picked, ctx(noEntry), task, t('05:00'))))).toHaveLength(1);
+    expect(ok(addOneOff(picked, ctx(noEntry), { ...task, title: 'Read', activityId: undefined }, t('05:00'))).items).toHaveLength(picked.items.length + 1);
+    const added = ok(addTask(picked, ctx(noEntry), task, t('05:00')));
+    const every = everyWeek(added, ctx(noEntry), added.items.at(-1)!.id, 's1');
+    if (typeof every === 'string') throw new Error(every);
+    const linked = syncTemplate(every.plan, ctx(every.lib));
+    expect(c11yItems(linked).map((i) => [i.isHighlight, i.entryId, i.plannedStart])).toEqual([[true, every.lib.entries[0].id, t('06:00')]]);
+  });
+
+  test('a hand-edited template copy and a moved task given a time survive the sync [D25]', () => {
+    const edited = newItem(date, tz, { id: `${date}:e1`, entryId: 'e1', activityId: 'c11y', title: 'C11y', plannedStart: t('18:00'), plannedEnd: t('19:30'), editedByHand: true });
+    const moved = addMoved(picked, [{ ...edited, id: 'yesterday', entryId: undefined, editedByHand: false }]);
+    const timed = ok(editTask(moved, ctx(withEntry), moved.items.at(-1)!.id, { slot: { start: t('20:00'), end: t('21:00') } }));
+    const synced = syncTemplate({ ...timed, items: [...timed.items, edited] }, ctx(withEntry));
+    expect(c11yItems(synced).map((i) => [i.isHighlight, hhmmOf(i.plannedStart!)])).toEqual([
+      [true, '06:00'],
+      [false, '20:00'],
+      [false, '18:00'],
+    ]);
   });
 
   test('a plan that already has the duplicate is healed; a started copy is kept', () => {

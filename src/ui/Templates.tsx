@@ -284,7 +284,7 @@ export function PrayersCard({ lib, save }: { lib: Library; save?: Save }) {
   );
 }
 
-// Minutes typed into a small sheet: the Prayers block's lengths.
+// F44 TP-7: tapping a prayer in the Prayers block sets its minutes in this small sheet [D70].
 function MinutesSheet({ title, value, onDone, onCancel }: { title: string; value: string; onDone: (m: number) => void; onCancel: () => void }) {
   const [v, setV] = useState(value);
   const [error, setError] = useState('');

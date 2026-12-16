@@ -74,16 +74,15 @@ function around(ctx: PlanContext, timing: AroundPrayer, i: PlanItem) {
   return { plannedStart: start, plannedEnd: new Date(start.getTime() + length * MIN) };
 }
 
-// D24 (F7): the Highlight is one item. An untouched copy of its activity (a template entry's item, or a one-off
-// "Only this <Weekday>") is dropped and the Highlight takes its entry, keeping its own time. A started or done
-// copy is kept, and so is a second entry of that activity on the same weekday. This also heals plans that already
-// have the duplicate.
-export function intoHighlight(plan: DayPlan): DayPlan {
+// D24 (F7): the Highlight is one item. On sync, an untouched template copy of its activity is dropped and the
+// Highlight takes that entry, keeping its own time; this also heals plans that already have the duplicate. Hand
+// edits, one-offs, moved tasks, started or done copies and a second entry of that activity are kept [D25].
+function highlightTakesEntry(plan: DayPlan): DayPlan {
   const h = highlightOf(plan);
   if (!h?.activityId) return plan;
-  const same = plan.items.filter((i) => i !== h && i.activityId === h.activityId && !i.unscheduled && untouched(i));
-  const entryId = h.entryId ?? same.find((i) => i.entryId)?.entryId;
-  const copies = same.filter((i) => !i.entryId || i.entryId === entryId);
+  const same = plan.items.filter((i) => i !== h && i.activityId === h.activityId && i.entryId && !i.editedByHand && untouched(i));
+  const entryId = h.entryId ?? same[0]?.entryId;
+  const copies = same.filter((i) => i.entryId === entryId);
   if (!copies.length) return plan;
   return { ...plan, items: plan.items.filter((i) => !copies.includes(i)).map((i) => (i === h ? { ...i, entryId } : i)) };
 }
@@ -126,7 +125,7 @@ export function syncTemplate(existing: DayPlan | undefined, ctx: PlanContext): D
         },
       ];
     });
-  return intoHighlight({ ...plan, items: [...kept, ...fromTemplate] });
+  return highlightTakesEntry({ ...plan, items: [...kept, ...fromTemplate] });
 }
 
 // Moved tasks land unscheduled until I give them a time [D20].
@@ -275,6 +274,12 @@ export function addTask(
   return { ...plan, items: [...plan.items, item] };
 }
 
+// D24 (F7, F77): "Only this <Weekday>". A one-off of the Highlight's activity adds no second item.
+export function addOneOff(plan: DayPlan, ctx: PlanContext, task: Parameters<typeof addTask>[2], now: Date): DayPlan | string {
+  const h = highlightOf(plan);
+  return h && task.activityId && h.activityId === task.activityId ? plan : addTask(plan, ctx, task, now);
+}
+
 export function editTask(
   plan: DayPlan,
   ctx: PlanContext,
@@ -311,7 +316,12 @@ export function everyWeek(plan: DayPlan, ctx: PlanContext, itemId: string, sound
   const timing = i.timing ?? localTime(i.plannedStart!, ctx.timeZone);
   const r = toTemplate(ctx.lib, ctx, { entryId: i.entryId, activityId: i.activityId, title: i.title, timing, lengthMin: (+i.plannedEnd! - +i.plannedStart!) / MIN }, soundId);
   if (typeof r === 'string') return r;
-  const items = plan.items.map((x) => (x.id === itemId ? { ...x, entryId: r.entryId, activityId: r.activityId } : x));
   const droppedEntryIds = r.entryId === i.entryId ? plan.droppedEntryIds : [...plan.droppedEntryIds, r.entryId];
-  return { lib: r.lib, plan: intoHighlight({ ...plan, items, droppedEntryIds }) };
+  // D24 (F7): when the task is the Highlight's activity, the Highlight takes the entry and no second item stays.
+  const h = highlightOf(plan);
+  const items =
+    h && h !== i && h.activityId === r.activityId
+      ? plan.items.filter((x) => x !== i).map((x) => (x === h ? { ...x, entryId: h.entryId ?? r.entryId } : x))
+      : plan.items.map((x) => (x.id === itemId ? { ...x, entryId: r.entryId, activityId: r.activityId } : x));
+  return { lib: r.lib, plan: { ...plan, items, droppedEntryIds } };
 }
