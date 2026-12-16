@@ -1,6 +1,6 @@
-import { atLocal } from './calendar';
+import { atLocal, localTime } from './calendar';
 import { seedLibrary, type Library } from './library';
-import { addTask, asksEveryWeek, buildPlan, editTask, everyWeek, highlightStart, newItem, resolveClash, setHighlight, syncTemplate, type DayPlan, type PlanContext } from './plan';
+import { addEveryWeek, addMoved, addOneOff, addTask, asksEveryWeek, buildPlan, editTask, everyWeek, highlightStart, newItem, overlaps, resolveClash, setHighlight, syncTemplate, type DayPlan, type PlanContext } from './plan';
 import { startAt } from './library';
 
 const tz = 'Africa/Cairo';
@@ -165,5 +165,88 @@ describe('every week', () => {
     const second = ok(everyWeek(moved, c2, id, 's1'));
     expect(second.lib.entries.map((e) => [e.weekday, e.timing, e.durationMin])).toEqual([['sat', '19:00', 60]]);
     expect(syncTemplate(second.plan, { ...ctx, lib: second.lib }).items.filter((i) => i.title === 'Gym')).toHaveLength(1);
+  });
+});
+
+// D24 (F7): the Highlight is one item, even once its activity is in the template.
+describe('the Highlight is never a duplicate', () => {
+  const c11y = { id: 'c11y', name: 'C11y', defaultDurationMin: 90, soundId: 's1', seeded: false };
+  const withEntry: Library = { activities: [...seedLibrary().activities, c11y], entries: [{ id: 'e1', weekday: 'sat', activityId: 'c11y', timing: '06:00' }] };
+  const noEntry: Library = { ...withEntry, entries: [] };
+  const ok = (r: DayPlan | string) => {
+    if (typeof r === 'string') throw new Error(r);
+    return r;
+  };
+  const ctx = (lib: Library): PlanContext => ({ date, lib, prayers, timeZone: tz });
+  // C11y set as the Highlight 06:00 to 07:30 before it was in the template.
+  const picked = ok(setHighlight(syncTemplate(undefined, ctx(noEntry)), ctx(noEntry), { title: 'C11y', activityId: 'c11y', start: t('06:00'), end: t('07:30') }));
+  const c11yItems = (p: DayPlan) => p.items.filter((i) => i.activityId === 'c11y');
+  const hhmmOf = (d: Date) => localTime(d, tz);
+
+  test('Highlight first, then the template entry: one item, linked, keeping its own time', () => {
+    const synced = syncTemplate(picked, ctx(withEntry));
+    expect(c11yItems(synced).map((i) => [i.isHighlight, i.entryId, i.plannedStart])).toEqual([[true, 'e1', t('06:00')]]);
+    expect(c11yItems(syncTemplate(synced, ctx(withEntry)))).toHaveLength(1); // stays one on every sync
+  });
+
+  test('"Only this Saturday" and "Every Saturday" with the Highlight\'s activity add no second item', () => {
+    const task = { title: 'C11y', activityId: 'c11y', start: t('18:00'), end: t('19:30') };
+    expect(c11yItems(ok(addOneOff(picked, ctx(noEntry), task, t('05:00'))))).toHaveLength(1);
+    expect(ok(addOneOff(picked, ctx(noEntry), { ...task, title: 'Read', activityId: undefined }, t('05:00'))).items).toHaveLength(picked.items.length + 1);
+    const every = addEveryWeek(picked, ctx(noEntry), task, t('05:00'), 's1');
+    if (typeof every === 'string') throw new Error(every);
+    const linked = syncTemplate(every.plan, ctx(every.lib));
+    expect(c11yItems(linked).map((i) => [i.isHighlight, i.entryId, i.plannedStart])).toEqual([[true, every.lib.entries[0].id, t('06:00')]]);
+  });
+
+  test('a hand-edited template copy and a moved task given a time survive the sync [D25]', () => {
+    const edited = newItem(date, tz, { id: `${date}:e1`, entryId: 'e1', activityId: 'c11y', title: 'C11y', plannedStart: t('18:00'), plannedEnd: t('19:30'), editedByHand: true });
+    const moved = addMoved(picked, [{ ...edited, id: 'yesterday', entryId: undefined, editedByHand: false }]);
+    const timed = ok(editTask(moved, ctx(withEntry), moved.items.at(-1)!.id, { slot: { start: t('20:00'), end: t('21:00') } }));
+    const synced = syncTemplate({ ...timed, items: [...timed.items, edited] }, ctx(withEntry));
+    expect(c11yItems(synced).map((i) => [i.isHighlight, hhmmOf(i.plannedStart!)])).toEqual([
+      [true, '06:00'],
+      [false, '20:00'],
+      [false, '18:00'],
+    ]);
+  });
+
+  test('"Every Saturday" on an existing item of the Highlight\'s activity keeps it: a timed moved task, a started copy [D25]', () => {
+    const every = (p: DayPlan, lib: Library, id: string) => {
+      const r = everyWeek(ok(editTask(p, ctx(lib), id, { slot: { start: t('20:00'), end: t('21:00') } })), ctx(lib), id, 's1');
+      if (typeof r === 'string') throw new Error(r);
+      return r;
+    };
+    const moved = addMoved(picked, [newItem(date, tz, { id: 'yesterday', activityId: 'c11y', title: 'C11y' })]);
+    const m = every(moved, noEntry, moved.items.at(-1)!.id);
+    const kept = (p: DayPlan) => c11yItems(p).map((i) => [i.isHighlight, hhmmOf(i.plannedStart!)]);
+    expect(kept(m.plan)).toEqual([
+      [true, '06:00'],
+      [false, '20:00'],
+    ]);
+    expect(kept(syncTemplate(m.plan, ctx(m.lib)))).toEqual(kept(m.plan));
+    const started = newItem(date, tz, { id: `${date}:e1`, entryId: 'e1', activityId: 'c11y', title: 'C11y', plannedStart: t('18:00'), plannedEnd: t('19:30'), actualStart: t('18:01') });
+    const s = every({ ...picked, items: [...picked.items, started] }, withEntry, started.id);
+    expect(kept(syncTemplate(s.plan, ctx(s.lib)))).toEqual([
+      [true, '06:00'],
+      [false, '20:00'],
+    ]);
+  });
+
+  test('a plan that already has the duplicate is healed; a started copy is kept', () => {
+    const copy = newItem(date, tz, { id: `${date}:e1`, entryId: 'e1', activityId: 'c11y', title: 'C11y', plannedStart: t('06:00'), plannedEnd: t('07:30') });
+    const dup: DayPlan = { ...picked, items: [...picked.items, copy] };
+    expect(c11yItems(syncTemplate(dup, ctx(withEntry))).map((i) => i.isHighlight)).toEqual([true]);
+    const started: DayPlan = { ...picked, items: [...picked.items, { ...copy, actualStart: t('06:02') }] };
+    expect(c11yItems(syncTemplate(started, ctx(withEntry)))).toHaveLength(2);
+  });
+
+  test('the Highlight row never overlaps itself; a different activity at the same time still does', () => {
+    const synced = syncTemplate(picked, ctx(withEntry));
+    const h = synced.items.find((i) => i.isHighlight)!;
+    expect(overlaps(synced).has(h.id)).toBe(false);
+    const read = newItem(date, tz, { title: 'Read', plannedStart: t('06:30'), plannedEnd: t('07:00') });
+    const both = overlaps({ ...synced, items: [...synced.items, read] });
+    expect([both.has(h.id), both.has(read.id)]).toEqual([true, true]);
   });
 });
