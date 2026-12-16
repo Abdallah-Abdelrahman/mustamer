@@ -5,7 +5,7 @@ import { ActionSheetIOS, Text, TextInput, View } from 'react-native';
 import { applyEvent } from '../core/actions';
 import { addDays, formatMin, weekday, type PlanDate } from '../core/calendar';
 import { liveActivities, saveOneOff, startAt } from '../core/library';
-import { addMoved, addTask, applySlide, addOneOff, asksEveryWeek, editTask, everyWeek, HIGHLIGHT_TIME_ERROR, highlightStart, highlightTimeError, newItem, plannedOf, removeTask, resolveClash, setHighlight, type Clash, type DayPlan, type PlanContext, type PlanItem, type Slot } from '../core/plan';
+import { addMoved, addTask, applySlide, addEveryWeek, addOneOff, asksEveryWeek, editTask, everyWeek, HIGHLIGHT_TIME_ERROR, highlightStart, highlightTimeError, newItem, plannedOf, removeTask, resolveClash, setHighlight, type Clash, type DayPlan, type PlanContext, type PlanItem, type Slot } from '../core/plan';
 import { aroundText, isBefore, type AroundPrayer, type Prayer } from '../core/prayer';
 import { BUILTIN_SOUNDS } from '../core/sounds';
 import { repo } from './db';
@@ -70,7 +70,8 @@ export function TaskSheet({ day, ctx, item, close }: { day: Day; ctx: PlanContex
       (i) => {
         if (i === 0) return done(day.save(item ? next : addOneOff(base, ctx, task, new Date())));
         if (i !== 1) return; // Cancel: back to the sheet
-        const r = everyWeek(next, ctx, item?.id ?? next.items.at(-1)!.id, repo.settings()!.defaultSounds.task);
+        const sound = repo.settings()!.defaultSounds.task;
+        const r = item ? everyWeek(next, ctx, item.id, sound) : addEveryWeek(base, ctx, task, new Date(), sound);
         if (typeof r === 'string') return done(r);
         repo.saveLibrary(r.lib);
         done(day.save(r.plan));

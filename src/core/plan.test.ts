@@ -1,6 +1,6 @@
 import { atLocal, localTime } from './calendar';
 import { seedLibrary, type Library } from './library';
-import { addMoved, addOneOff, addTask, asksEveryWeek, buildPlan, editTask, everyWeek, highlightStart, newItem, overlaps, resolveClash, setHighlight, syncTemplate, type DayPlan, type PlanContext } from './plan';
+import { addEveryWeek, addMoved, addOneOff, addTask, asksEveryWeek, buildPlan, editTask, everyWeek, highlightStart, newItem, overlaps, resolveClash, setHighlight, syncTemplate, type DayPlan, type PlanContext } from './plan';
 import { startAt } from './library';
 
 const tz = 'Africa/Cairo';
@@ -193,8 +193,7 @@ describe('the Highlight is never a duplicate', () => {
     const task = { title: 'C11y', activityId: 'c11y', start: t('18:00'), end: t('19:30') };
     expect(c11yItems(ok(addOneOff(picked, ctx(noEntry), task, t('05:00'))))).toHaveLength(1);
     expect(ok(addOneOff(picked, ctx(noEntry), { ...task, title: 'Read', activityId: undefined }, t('05:00'))).items).toHaveLength(picked.items.length + 1);
-    const added = ok(addTask(picked, ctx(noEntry), task, t('05:00')));
-    const every = everyWeek(added, ctx(noEntry), added.items.at(-1)!.id, 's1');
+    const every = addEveryWeek(picked, ctx(noEntry), task, t('05:00'), 's1');
     if (typeof every === 'string') throw new Error(every);
     const linked = syncTemplate(every.plan, ctx(every.lib));
     expect(c11yItems(linked).map((i) => [i.isHighlight, i.entryId, i.plannedStart])).toEqual([[true, every.lib.entries[0].id, t('06:00')]]);
@@ -209,6 +208,28 @@ describe('the Highlight is never a duplicate', () => {
       [true, '06:00'],
       [false, '20:00'],
       [false, '18:00'],
+    ]);
+  });
+
+  test('"Every Saturday" on an existing item of the Highlight\'s activity keeps it: a timed moved task, a started copy [D25]', () => {
+    const every = (p: DayPlan, lib: Library, id: string) => {
+      const r = everyWeek(ok(editTask(p, ctx(lib), id, { slot: { start: t('20:00'), end: t('21:00') } })), ctx(lib), id, 's1');
+      if (typeof r === 'string') throw new Error(r);
+      return r;
+    };
+    const moved = addMoved(picked, [newItem(date, tz, { id: 'yesterday', activityId: 'c11y', title: 'C11y' })]);
+    const m = every(moved, noEntry, moved.items.at(-1)!.id);
+    const kept = (p: DayPlan) => c11yItems(p).map((i) => [i.isHighlight, hhmmOf(i.plannedStart!)]);
+    expect(kept(m.plan)).toEqual([
+      [true, '06:00'],
+      [false, '20:00'],
+    ]);
+    expect(kept(syncTemplate(m.plan, ctx(m.lib)))).toEqual(kept(m.plan));
+    const started = newItem(date, tz, { id: `${date}:e1`, entryId: 'e1', activityId: 'c11y', title: 'C11y', plannedStart: t('18:00'), plannedEnd: t('19:30'), actualStart: t('18:01') });
+    const s = every({ ...picked, items: [...picked.items, started] }, withEntry, started.id);
+    expect(kept(syncTemplate(s.plan, ctx(s.lib)))).toEqual([
+      [true, '06:00'],
+      [false, '20:00'],
     ]);
   });
 

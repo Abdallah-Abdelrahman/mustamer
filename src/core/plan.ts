@@ -316,12 +316,21 @@ export function everyWeek(plan: DayPlan, ctx: PlanContext, itemId: string, sound
   const timing = i.timing ?? localTime(i.plannedStart!, ctx.timeZone);
   const r = toTemplate(ctx.lib, ctx, { entryId: i.entryId, activityId: i.activityId, title: i.title, timing, lengthMin: (+i.plannedEnd! - +i.plannedStart!) / MIN }, soundId);
   if (typeof r === 'string') return r;
+  const items = plan.items.map((x) => (x.id === itemId ? { ...x, entryId: r.entryId, activityId: r.activityId } : x));
   const droppedEntryIds = r.entryId === i.entryId ? plan.droppedEntryIds : [...plan.droppedEntryIds, r.entryId];
-  // D24 (F7): when the task is the Highlight's activity, the Highlight takes the entry and no second item stays.
-  const h = highlightOf(plan);
-  const items =
-    h && h !== i && h.activityId === r.activityId
-      ? plan.items.filter((x) => x !== i).map((x) => (x === h ? { ...x, entryId: h.entryId ?? r.entryId } : x))
-      : plan.items.map((x) => (x.id === itemId ? { ...x, entryId: r.entryId, activityId: r.activityId } : x));
   return { lib: r.lib, plan: { ...plan, items, droppedEntryIds } };
+}
+
+// D24 (F7, F77): "Every <Weekday>" for a new task. When it is the Highlight's activity, the Highlight takes the new
+// entry and no second item is added. An existing item saved "Every" goes through everyWeek and is kept [D25].
+export function addEveryWeek(plan: DayPlan, ctx: PlanContext, task: Parameters<typeof addTask>[2], now: Date, soundId: string): { plan: DayPlan; lib: Library } | string {
+  const added = addTask(plan, ctx, task, now);
+  if (typeof added === 'string') return added;
+  const id = added.items.at(-1)!.id;
+  const r = everyWeek(added, ctx, id, soundId);
+  if (typeof r === 'string') return r;
+  const h = highlightOf(plan);
+  const linked = r.plan.items.find((x) => x.id === id)!;
+  if (!h || h.activityId !== linked.activityId) return r;
+  return { lib: r.lib, plan: { ...r.plan, items: r.plan.items.filter((x) => x.id !== id).map((x) => (x.id === h.id ? { ...x, entryId: x.entryId ?? linked.entryId } : x)) } };
 }
