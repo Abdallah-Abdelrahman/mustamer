@@ -1,6 +1,6 @@
 import { addDays } from './calendar';
-import { badges } from './badges';
-import type { DayPlan } from './plan';
+import { badges, streakNote, type History } from './badges';
+import { newItem, type DayPlan } from './plan';
 import { streak, type StreakInput } from './streaks';
 
 // Week of Sat 2026-12-12 .. Fri 2026-12-18, then Sat 2026-12-19.
@@ -91,4 +91,48 @@ test('Fajr ×7 counts starts from the Fajr time to 5 min after, never before', (
   expect(fajr([0, 5, 1, 2, 3, 4, 5]).earned).toBe(true);
   expect(fajr([0, 5, 1, -2, 3, 4, 5]).earned).toBe(false); // 2 min early breaks the run
   expect(fajr([0, 5, 1, 2, 3, 4, 6]).progress).toBe(0);
+});
+
+describe('a tapped streak dot explains its day [D31, F84]', () => {
+  // Sat done (30min), Sun rest, Mon done, Tue freeze, Wed missed, Thu done, Fri today (open). Reflect only on Sat.
+  const at = (n: number, hhmm: string) => new Date(`${day(n)}T${hhmm}:00Z`);
+  const plan = (n: number, done: boolean): DayPlan => ({
+    date: day(n),
+    status: 'built',
+    droppedEntryIds: [],
+    items: [newItem(day(n), 'UTC', { title: 'Quran', isHighlight: true, plannedStart: at(n, '06:00'), plannedEnd: at(n, '06:30'), ...(done && { outcome: 'done', actualStart: at(n, '06:05'), actualEnd: at(n, '06:50') }) })],
+  });
+  const h: History = {
+    input: { firstDay: day(0), today: day(6), openDates: [day(6)], rest: new Set([day(1)]) },
+    plans: [0, 1, 2, 3, 4, 5, 6].map((n) => plan(n, [0, 2, 5].includes(n))),
+    reflections: [{ planDate: day(0), focus: 4, note: '', qiyamNothing: false, completedAt: at(0, '21:00') }],
+    lib: { activities: [], entries: [] },
+  };
+  const note = (kind: 'Highlight' | 'Reflect', n: number) => streakNote(h, kind, day(n));
+
+  test('done, rest, freeze, missed after the freeze, today still open, before day 1', () => {
+    expect(note('Highlight', 0)).toEqual({ mark: 'done', title: 'Sat 12 Dec: Highlight done.', text: 'Quran for 45min. Streak +1.' });
+    expect(note('Highlight', 1)).toEqual({ mark: 'rest', title: 'Sun 13 Dec: rest day.', text: 'You turned it on, so it neither counts nor breaks the streak, and the freeze stays unused.' });
+    expect(note('Highlight', 3)).toEqual({
+      mark: 'freeze',
+      title: 'Tue 15 Dec: freeze used.',
+      text: 'Highlight not done; the streak kept going but did not grow. One freeze a week, so the next miss before Sat resets it.',
+    });
+    expect(note('Highlight', 4)).toEqual({ mark: 'miss', title: 'Wed 16 Dec: missed.', text: "Highlight not done, and this week's freeze was already used on Tue, so the streak restarted at 0." });
+    expect(note('Highlight', 6)).toEqual({ mark: 'today', title: 'Today: still open.', text: 'Do your Highlight before midnight to keep the streak.' });
+    expect(note('Highlight', -1)).toEqual({ mark: 'before', title: 'Before you started using Mustamer.', text: '' });
+  });
+
+  test('the Reflect streak reads "Reflect"; a miss with no streak running is just "not done"', () => {
+    expect(note('Reflect', 0)).toEqual({ mark: 'done', title: 'Sat 12 Dec: Reflect done.', text: 'Streak +1.' });
+    expect(note('Reflect', 2).title).toBe('Mon 14 Dec: freeze used.');
+    expect(note('Reflect', 3).text).toBe("Reflect not done, and this week's freeze was already used on Mon, so the streak restarted at 0.");
+    expect(note('Reflect', 4)).toEqual({ mark: 'miss', title: 'Wed 16 Dec: missed.', text: 'Reflect not done.' });
+  });
+
+  test('day 1 without a hit is never "missed", for both streaks [D56]', () => {
+    const late: History = { ...h, input: { ...h.input, firstDay: day(1), rest: new Set() } }; // day 1 = Sun, no Highlight, no Reflect
+    expect(streakNote(late, 'Highlight', day(1))).toEqual({ mark: 'none', title: 'Sun 13 Dec: Highlight not done.', text: 'Day 1 never counts as a miss, so the streak just starts later.' });
+    expect(streakNote(late, 'Reflect', day(1))).toEqual({ mark: 'none', title: 'Sun 13 Dec: Reflect not done.', text: 'Day 1 never counts as a miss, so the streak just starts later.' });
+  });
 });

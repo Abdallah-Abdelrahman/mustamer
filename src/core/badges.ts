@@ -1,8 +1,8 @@
-import { addDays, weekStart, type PlanDate } from './calendar';
+import { addDays, dayDate, formatMin, weekStart, type PlanDate } from './calendar';
 import type { Library } from './library';
 import { highlightOf, type DayPlan, type PlanItem } from './plan';
 import type { BadgeAward, Reflection, Repository } from './repository';
-import { streak, type Streak, type StreakInput } from './streaks';
+import { streak, type Mark, type Streak, type StreakInput } from './streaks';
 
 // Draft list [D29]; thresholds are proposals Abdallah can edit. `target` is for the jar's "n/target" label.
 export const BADGES = [
@@ -136,4 +136,35 @@ export function awardBadges(repo: Repository, h: History | undefined): BadgeAwar
   for (const b of badges(h, stored))
     if (b.earned && !stored.some((a) => a.badgeId === b.id)) repo.saveBadge({ badgeId: b.id, earnedOn: b.earnedOn! });
   return repo.badges().filter((a) => !a.celebratedAt);
+}
+
+// D31 (F84): the note under a tapped streak dot: what happened that day (bold) and what it did to the streak.
+// `kind` names the streak, so the Reflect streak reads "Reflect" where the Highlight one reads "Highlight".
+export type StreakNote = { mark: Mark | 'before'; title: string; text: string };
+export function streakNote(h: History | undefined, kind: 'Highlight' | 'Reflect', d: PlanDate): StreakNote {
+  const s = h && (kind === 'Highlight' ? highlightStreak(h) : reflectStreak(h));
+  const mark = s?.marks.get(d);
+  if (!h || !s || !mark) return { mark: 'before', title: 'Before you started using Mustamer.', text: '' };
+  const day = dayDate(d);
+  if (mark === 'rest') return { mark, title: `${day}: rest day.`, text: 'You turned it on, so it neither counts nor breaks the streak, and the freeze stays unused.' };
+  const plan = h.plans.find((p) => p.date === d);
+  const hl = plan && highlightOf(plan);
+  const hit = kind === 'Highlight' ? hl?.outcome === 'done' : h.reflections.some((r) => r.planDate === d);
+  if (hit) {
+    const [a, b] = hl?.actualStart && hl.actualEnd ? [hl.actualStart, hl.actualEnd] : [hl?.plannedStart, hl?.plannedEnd];
+    const what = kind === 'Highlight' ? `${hl!.title} for ${formatMin(Math.round((+b! - +a!) / MIN))}. ` : '';
+    return { mark: 'done', title: `${day}: ${kind} done.`, text: `${what}Streak +1.` };
+  }
+  if (mark === 'today') return { mark, title: `${d === h.input.today ? 'Today' : day}: still open.`, text: `Do your ${kind} before midnight to keep the streak.` };
+  // D56: day 1 without a hit is never a miss.
+  if (mark === 'none') return { mark, title: `${day}: ${kind} not done.`, text: 'Day 1 never counts as a miss, so the streak just starts later.' };
+  if (mark === 'freeze')
+    return { mark, title: `${day}: freeze used.`, text: `${kind} not done; the streak kept going but did not grow. One freeze a week, so the next miss before Sat resets it.` };
+  const freezeOn = [...s.marks].find(([x, m]) => m === 'freeze' && x < d && weekStart(x) === weekStart(d))?.[0];
+  const running = (s.countOn.get(addDays(d, -1)) ?? 0) > 0;
+  return {
+    mark: 'miss',
+    title: `${day}: missed.`,
+    text: freezeOn && running ? `${kind} not done, and this week's freeze was already used on ${dayDate(freezeOn).slice(0, 3)}, so the streak restarted at 0.` : `${kind} not done.`,
+  };
 }
