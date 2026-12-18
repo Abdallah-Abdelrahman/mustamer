@@ -55,6 +55,9 @@ export function reflectDate(now: Date, timeZone: string, fajrOf: FajrOf): PlanDa
 export const isFinal = (date: PlanDate, reflectDone: boolean, now: Date, fajrOf: FajrOf): boolean =>
   reflectDone || now >= fajrOf(addDays(date, 1));
 
+// "Thu 17 Dec", in English whatever the phone's locale [D31, F84].
+export const dayDate = (d: PlanDate): string => DateTime.fromISO(d, { locale: 'en-GB' }).toFormat('ccc d LLL');
+
 // Every duration in UI text, no space before the unit: "45min", "1h 30min", "2h" [D78, F9].
 export const formatMin = (min: number): string => {
   const h = Math.floor(min / 60);

@@ -1,11 +1,11 @@
-import { Calendar, Flame, Moon, Snowflake, Sparkles, Star } from 'lucide-react-native';
+import { Calendar, Clock, Flame, Moon, Snowflake, Sparkles, Star, X } from 'lucide-react-native';
 import { useRef, useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, Switch, Text, useWindowDimensions, View, type ScrollViewInstance } from 'react-native';
 import { GestureDetector, useNativeGesture, type PanGesture } from 'react-native-gesture-handler';
 import { refresh } from '../adapters/refresh';
 import { systemClock } from '../adapters/systemClock';
 import { applyEvent, dueState } from '../core/actions';
-import { highlightStreak, loadHistory, reflectStreak } from '../core/badges';
+import { highlightStreak, loadHistory, reflectStreak, streakNote, type StreakNote } from '../core/badges';
 import { reflectBar, reflectTimeOf } from '../core/reflect';
 import { addDays, atLocal, formatMin, isFinal, localDate, WEEKDAYS, weekday, weekStart, type PlanDate } from '../core/calendar';
 import { highlightOf, overlaps, syncTemplate, type DayPlan, type PlanContext, type PlanItem } from '../core/plan';
@@ -64,6 +64,8 @@ export default function Today({ edge, onMenu, onReflect, onTemplates }: { edge: 
   const [date, setDate] = useState(today);
   // F9: only a real date change moves Today back to today's date; the segment stays.
   const [seen, setSeen] = useState(today);
+  const [note, setNote] = useState<PlanDate>();
+  const noteWas = useRef<PlanDate>(undefined);
   if (seen !== today) {
     setSeen(today);
     setDate(today);
@@ -78,7 +80,14 @@ export default function Today({ edge, onMenu, onReflect, onTemplates }: { edge: 
   const tomorrow = date > today;
 
   return (
-    <View style={{ flex: 1, backgroundColor: C.bg }}>
+    // F84: any tap closes the streak note; a dot then reopens it unless it was the one shown before this tap.
+    <View
+      style={{ flex: 1, backgroundColor: C.bg }}
+      onTouchStart={() => {
+        noteWas.current = note;
+        if (note) setNote(undefined);
+      }}
+    >
       <View style={{ paddingTop: 64, paddingHorizontal: 16, gap: 12 }}>
         <Header kicker={dayTitle(date)} title={tomorrow ? 'Tomorrow' : 'Today'} onMenu={onMenu} />
         {tomorrow ? (
@@ -86,7 +95,7 @@ export default function Today({ edge, onMenu, onReflect, onTemplates }: { edge: 
         ) : (
           <>
             <ReflectBar now={now} onReflect={onReflect} onChange={() => bump((n) => n + 1)} />
-            <WeekStrip today={today} now={now} onTomorrow={() => setDate(addDays(today, 1))} />
+            <WeekStrip today={today} now={now} onTomorrow={() => setDate(addDays(today, 1))} note={note} onNote={(d) => setNote(noteWas.current === d ? undefined : d)} />
             <Segmented
               options={TABS}
               value={TABS[tab]}
@@ -189,8 +198,23 @@ const DOT: Record<Mark, { bg: string; fg: string; border?: string; dashed?: bool
   none: { bg: C.s2, fg: C.faint },
 };
 
+// F84 TD-14 (D31): the tapped dot's note icon, in the mark's colour (the freeze one as drawn on its dot).
+const NOTE_ICON: Record<StreakNote['mark'], { Icon: typeof Flame; color: string }> = {
+  done: { Icon: Flame, color: C.orange },
+  freeze: { Icon: Snowflake, color: C.text },
+  rest: { Icon: Moon, color: C.faint },
+  miss: { Icon: X, color: C.faint },
+  today: { Icon: Clock, color: C.orange },
+  none: { Icon: X, color: C.faint },
+  before: { Icon: Sparkles, color: C.faint },
+};
+const RING = 42; // the 34pt dot, a 2pt gap and a 2pt ring
+
 // Streak card: both streak counts and this Sat-Fri week's Highlight marks [S24, S61, D31].
-export function WeekStrip({ today, now, onTomorrow }: { today: PlanDate; now: Date; onTomorrow: () => void }) {
+// F84 TD-14: with `onNote`, a dot from Saturday up to today can be tapped: a white ring and core's note under the
+// strip, with a pointer under that dot. Today closes it on any other tap. Tomorrow's dot still opens Tomorrow.
+export function WeekStrip({ today, now, onTomorrow, note, onNote }: { today: PlanDate; now: Date; onTomorrow: () => void; note?: PlanDate; onNote?: (d: PlanDate) => void }) {
+  const [W, setW] = useState(0);
   const st = repo.settings()!;
   const fajrOf = (d: PlanDate) => prayerTimes(d, st.coordinates, st.prayerMethod).fajr;
   const reflected = new Set(repo.reflections(addDays(today, -1), today).map((r) => r.planDate));
@@ -200,6 +224,9 @@ export function WeekStrip({ today, now, onTomorrow }: { today: PlanDate; now: Da
   const rs = h && reflectStreak(h);
   const days = WEEKDAYS.map((_, i) => addDays(weekStart(today), i));
   const rest = new Set(repo.restDays());
+  const shown = note ? streakNote(h, 'Highlight', note) : undefined;
+  const at = note ? days.indexOf(note) : -1;
+  const NoteIcon = NOTE_ICON[shown?.mark ?? 'before'].Icon;
   return (
     <View style={s.card}>
       <View style={[s.row, { justifyContent: 'space-between' }]}>
@@ -212,25 +239,40 @@ export function WeekStrip({ today, now, onTomorrow }: { today: PlanDate; now: Da
           <Text style={{ color: C.purple, fontSize: 13.5 }}>Reflect {rs?.count ?? 0}</Text>
         </View>
       </View>
-      <View style={[s.row, { justifyContent: 'space-between', flexWrap: 'nowrap' }]}>
+      <View style={[s.row, { justifyContent: 'space-between', flexWrap: 'nowrap' }]} onLayout={(e) => setW(e.nativeEvent.layout.width)}>
         {days.map((d, i) => {
           const mark: Mark = rest.has(d) ? 'rest' : (hs?.marks.get(d) ?? (d === today ? 'today' : 'none'));
           const dot = DOT[mark];
           const isTomorrow = d === addDays(today, 1);
+          const tappable = !!onNote && d <= today;
           return (
             <Pressable
               key={d}
-              disabled={!isTomorrow}
-              onPress={onTomorrow}
-              accessibilityRole={isTomorrow ? 'button' : undefined}
-              accessibilityLabel={`${dayTitle(d)}: ${mark}${isTomorrow ? ', open tomorrow' : ''}`}
-              style={{ width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: dot.bg, borderWidth: dot.border ? 1.5 : 0, borderColor: dot.border, borderStyle: dot.dashed ? 'dashed' : 'solid' }}
+              disabled={!isTomorrow && !tappable}
+              onPress={isTomorrow ? onTomorrow : () => onNote?.(d)}
+              accessibilityRole={isTomorrow || tappable ? 'button' : undefined}
+              accessibilityLabel={tappable ? streakNote(h, 'Highlight', d).title : `${dayTitle(d)}: ${mark}${isTomorrow ? ', open tomorrow' : ''}`}
+              style={{ width: RING, height: RING, borderRadius: RING / 2, borderWidth: 2, borderColor: d === note ? C.text : 'transparent', alignItems: 'center', justifyContent: 'center' }}
             >
-              {mark === 'freeze' ? <Snowflake size={16} color={C.text} /> : <Text style={{ color: dot.fg, fontWeight: '700', fontSize: 12 }}>{'SSMTWTF'[i]}</Text>}
+              <View style={{ width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: dot.bg, borderWidth: dot.border ? 1.5 : 0, borderColor: dot.border, borderStyle: dot.dashed ? 'dashed' : 'solid' }}>
+                {mark === 'freeze' ? <Snowflake size={16} color={C.text} /> : <Text style={{ color: dot.fg, fontWeight: '700', fontSize: 12 }}>{'SSMTWTF'[i]}</Text>}
+              </View>
             </Pressable>
           );
         })}
       </View>
+      {shown && at >= 0 && (
+        <View style={{ backgroundColor: C.s2, borderWidth: 1, borderColor: C.line, borderRadius: R.card, padding: 14, marginTop: 6, flexDirection: 'row', gap: 10 }}>
+          <View
+            style={{ position: 'absolute', top: -7, left: RING / 2 + (at * (W - RING)) / 6 - 6, width: 12, height: 12, backgroundColor: C.s2, borderTopWidth: 1, borderLeftWidth: 1, borderColor: C.line, transform: [{ rotate: '45deg' }] }}
+          />
+          <NoteIcon size={18} color={NOTE_ICON[shown.mark].color} style={{ marginTop: 2 }} />
+          <Text style={[s.body, { flex: 1, fontSize: 15 }]}>
+            <Text style={{ fontWeight: '700' }}>{shown.title}</Text>
+            {shown.text ? ` ${shown.text}` : ''}
+          </Text>
+        </View>
+      )}
     </View>
   );
 }
