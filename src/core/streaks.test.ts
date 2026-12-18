@@ -129,4 +129,10 @@ describe('a tapped streak dot explains its day [D31, F84]', () => {
     expect(note('Reflect', 3).text).toBe("Reflect not done, and this week's freeze was already used on Mon, so the streak restarted at 0.");
     expect(note('Reflect', 4)).toEqual({ mark: 'miss', title: 'Wed 16 Dec: missed.', text: 'Reflect not done.' });
   });
+
+  test('day 1 without a hit is never "missed", for both streaks [D56]', () => {
+    const late: History = { ...h, input: { ...h.input, firstDay: day(1), rest: new Set() } }; // day 1 = Sun, no Highlight, no Reflect
+    expect(streakNote(late, 'Highlight', day(1))).toEqual({ mark: 'none', title: 'Sun 13 Dec: Highlight not done.', text: 'Day 1 never counts as a miss, so the streak just starts later.' });
+    expect(streakNote(late, 'Reflect', day(1))).toEqual({ mark: 'none', title: 'Sun 13 Dec: Reflect not done.', text: 'Day 1 never counts as a miss, so the streak just starts later.' });
+  });
 });

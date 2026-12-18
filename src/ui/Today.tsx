@@ -208,7 +208,8 @@ const NOTE_ICON: Record<StreakNote['mark'], { Icon: typeof Flame; color: string 
   none: { Icon: X, color: C.faint },
   before: { Icon: Sparkles, color: C.faint },
 };
-const RING = 42; // the 34pt dot, a 2pt gap and a 2pt ring
+const SLOT = 34; // a dot's layout slot; the ring is drawn outside it, so the row still fits the card
+const POINTER = 12;
 
 // Streak card: both streak counts and this Sat-Fri week's Highlight marks [S24, S61, D31].
 // F84 TD-14: with `onNote`, a dot from Saturday up to today can be tapped: a white ring and core's note under the
@@ -252,11 +253,13 @@ export function WeekStrip({ today, now, onTomorrow, note, onNote }: { today: Pla
               onPress={isTomorrow ? onTomorrow : () => onNote?.(d)}
               accessibilityRole={isTomorrow || tappable ? 'button' : undefined}
               accessibilityLabel={tappable ? streakNote(h, 'Highlight', d).title : `${dayTitle(d)}: ${mark}${isTomorrow ? ', open tomorrow' : ''}`}
-              style={{ width: RING, height: RING, borderRadius: RING / 2, borderWidth: 2, borderColor: d === note ? C.text : 'transparent', alignItems: 'center', justifyContent: 'center' }}
+              style={{ width: SLOT, height: SLOT, borderRadius: SLOT / 2, alignItems: 'center', justifyContent: 'center', backgroundColor: dot.bg, borderWidth: dot.border ? 1.5 : 0, borderColor: dot.border, borderStyle: dot.dashed ? 'dashed' : 'solid' }}
             >
-              <View style={{ width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: dot.bg, borderWidth: dot.border ? 1.5 : 0, borderColor: dot.border, borderStyle: dot.dashed ? 'dashed' : 'solid' }}>
-                {mark === 'freeze' ? <Snowflake size={16} color={C.text} /> : <Text style={{ color: dot.fg, fontWeight: '700', fontSize: 12 }}>{'SSMTWTF'[i]}</Text>}
-              </View>
+              {d === note && (
+                // F84: a 2pt white ring with a 2pt gap, outside the slot.
+                <View style={{ position: 'absolute', inset: -4 - (dot.border ? 1.5 : 0), borderRadius: SLOT / 2 + 4, borderWidth: 2, borderColor: C.text }} />
+              )}
+              {mark === 'freeze' ? <Snowflake size={16} color={C.text} /> : <Text style={{ color: dot.fg, fontWeight: '700', fontSize: 12 }}>{'SSMTWTF'[i]}</Text>}
             </Pressable>
           );
         })}
@@ -264,7 +267,7 @@ export function WeekStrip({ today, now, onTomorrow, note, onNote }: { today: Pla
       {shown && at >= 0 && (
         <View style={{ backgroundColor: C.s2, borderWidth: 1, borderColor: C.line, borderRadius: R.card, padding: 14, marginTop: 6, flexDirection: 'row', gap: 10 }}>
           <View
-            style={{ position: 'absolute', top: -7, left: RING / 2 + (at * (W - RING)) / 6 - 6, width: 12, height: 12, backgroundColor: C.s2, borderTopWidth: 1, borderLeftWidth: 1, borderColor: C.line, transform: [{ rotate: '45deg' }] }}
+            style={{ position: 'absolute', top: -POINTER / 2 - 1, left: SLOT / 2 + (at * (W - SLOT)) / 6 - POINTER / 2, width: POINTER, height: POINTER, backgroundColor: C.s2, borderTopWidth: 1, borderLeftWidth: 1, borderColor: C.line, transform: [{ rotate: '45deg' }] }}
           />
           <NoteIcon size={18} color={NOTE_ICON[shown.mark].color} style={{ marginTop: 2 }} />
           <Text style={[s.body, { flex: 1, fontSize: 15 }]}>

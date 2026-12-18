@@ -156,6 +156,8 @@ export function streakNote(h: History | undefined, kind: 'Highlight' | 'Reflect'
     return { mark: 'done', title: `${day}: ${kind} done.`, text: `${what}Streak +1.` };
   }
   if (mark === 'today') return { mark, title: `${d === h.input.today ? 'Today' : day}: still open.`, text: `Do your ${kind} before midnight to keep the streak.` };
+  // D56: day 1 without a hit is never a miss.
+  if (mark === 'none') return { mark, title: `${day}: ${kind} not done.`, text: 'Day 1 never counts as a miss, so the streak just starts later.' };
   if (mark === 'freeze')
     return { mark, title: `${day}: freeze used.`, text: `${kind} not done; the streak kept going but did not grow. One freeze a week, so the next miss before Sat resets it.` };
   const freezeOn = [...s.marks].find(([x, m]) => m === 'freeze' && x < d && weekStart(x) === weekStart(d))?.[0];
