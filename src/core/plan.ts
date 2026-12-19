@@ -128,22 +128,29 @@ export function syncTemplate(existing: DayPlan | undefined, ctx: PlanContext): D
   return highlightTakesEntry({ ...plan, items: [...kept, ...fromTemplate] });
 }
 
-// Moved tasks land unscheduled until I give them a time [D20].
-export const addMoved = (plan: DayPlan, sources: PlanItem[]): DayPlan => ({
-  ...plan,
-  items: [
-    ...plan.items,
-    ...sources.map((s) =>
-      newItem(plan.date, s.tz, {
-        activityId: s.activityId,
-        title: s.title,
-        unscheduled: true,
-        movedFromItemId: s.id,
-        moveCount: s.moveCount + 1,
-      }),
-    ),
-  ],
-});
+// D20 (F85, F86): the next day's template copy of an activity (a prayer never): hand-edited or started still counts.
+const copyOf = (items: PlanItem[], activityId?: string) =>
+  activityId ? items.find((i) => i.entryId && i.activityId === activityId && !i.unscheduled && !isPrayerItem(i)) : undefined;
+// Moving a task whose activity is already in that day's plan from the template asks first: its entry and time, or
+// nothing. `next` is that day's saved plan, if any; `ctx` is that day's.
+export function templateCopyFor(next: DayPlan | undefined, activityId: string | undefined, ctx: PlanContext): { entryId: string; start: Date } | undefined {
+  const copy = copyOf(syncTemplate(next, ctx).items, activityId);
+  return copy && { entryId: copy.entryId!, start: copy.plannedStart! };
+}
+
+// Moved tasks land unscheduled until I give them a time [D20]. D20 (F85, F86): a source in `mergeIds` ("Merge into
+// <Weekday> HH:MM") instead links the template copy to it: one item, the template's time and entry, moved Nx.
+export function addMoved(plan: DayPlan, sources: PlanItem[], mergeIds: string[] = []): DayPlan {
+  let items = plan.items;
+  for (const s of sources) {
+    const link = { movedFromItemId: s.id, moveCount: s.moveCount + 1 };
+    const copy = mergeIds.includes(s.id) ? copyOf(items, s.activityId) : undefined;
+    items = copy
+      ? items.map((i) => (i === copy ? { ...i, ...link } : i))
+      : [...items, newItem(plan.date, s.tz, { activityId: s.activityId, title: s.title, unscheduled: true, ...link })];
+  }
+  return { ...plan, items };
+}
 
 // One Highlight per plan, pinned with its time slot [D24]. Replaces any earlier pick.
 // A library pick that is already planned that day makes that item the Highlight, moved to the slot [D24].
@@ -170,8 +177,9 @@ export function buildPlan(
   ctx: PlanContext,
   moved: PlanItem[] = [],
   highlight?: HighlightPick,
+  mergeIds: string[] = [], // moved items whose "Merge" was chosen when they were moved [D20]
 ): DayPlan | string {
-  const plan = addMoved({ ...syncTemplate(existing, ctx), status: 'built' }, moved);
+  const plan = addMoved({ ...syncTemplate(existing, ctx), status: 'built' }, moved, mergeIds);
   return highlight ? setHighlight(plan, ctx, highlight) : plan;
 }
 

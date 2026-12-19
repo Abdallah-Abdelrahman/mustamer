@@ -1,7 +1,7 @@
 import { closeRunning, missPending, prefilledEnd, qiyamEntry, running, settle } from './actions';
 import { addDays, atLocal, dayCutoff, localDate, reflectDate, weekday, weekStart, type PlanDate, type Weekday } from './calendar';
 import type { Library } from './library';
-import { buildPlan, HIGHLIGHT_TIME_ERROR, highlightOf, highlightTimeError, newItem, plannedOf, setHighlight, type DayPlan, type HighlightPick, type PlanContext, type Slot } from './plan';
+import { buildPlan, HIGHLIGHT_TIME_ERROR, highlightOf, highlightTimeError, newItem, plannedOf, setHighlight, templateCopyFor, type DayPlan, type HighlightPick, type PlanContext, type Slot } from './plan';
 import type { AroundPrayer, PrayerTimes } from './prayer';
 import type { BadgeAward, QiyamEntry, Repository } from './repository';
 
@@ -30,6 +30,7 @@ export type ReflectDraft = {
   earlier: DayPlan[]; // earlier dates with a task still running: closed in the same step, saved on finish
   ends: Record<string, Date>; // "Still running": end per unclosed task, prefilled with start + planned length
   moveIds: string[];
+  mergeIds: string[]; // moves where "Merge into <Weekday> HH:MM" was chosen; applied when tomorrow is built [D20]
   focus?: 1 | 2 | 3 | 4 | 5;
   note: string;
   qiyam: QiyamEntry[];
@@ -60,7 +61,7 @@ const steps = (d: ReflectDraft, ctx: ReflectContext) => INPUT_STEPS.filter((s) =
 function enter(d: ReflectDraft, ctx: ReflectContext, step: ReflectStep, repo: Repository): ReflectDraft {
   if (step !== 'tomorrow') return { ...d, step };
   const moved = d.plan.items.filter((i) => d.moveIds.includes(i.id));
-  const tomorrow = buildPlan(repo.plan(tomorrowOf(d)), planCtx(ctx, tomorrowOf(d)), moved) as DayPlan; // no Highlight yet: never an error
+  const tomorrow = buildPlan(repo.plan(tomorrowOf(d)), planCtx(ctx, tomorrowOf(d)), moved, undefined, d.mergeIds) as DayPlan; // no Highlight yet: never an error
   return { ...d, step, tomorrow };
 }
 
@@ -74,7 +75,7 @@ export function startReflect(repo: Repository, ctx: ReflectContext): ReflectDraf
   const plan = missPending(settle(saved, ctx.now, ctx.timeZone));
   const earlier = runningBefore(repo, date);
   const ends = Object.fromEntries([...earlier, plan].flatMap(running).map((i) => [i.id, prefilledEnd(i)]));
-  const d: ReflectDraft = { date, step: 'skipped', plan, earlier, ends, moveIds: [], note: '', qiyam: [], qiyamNothing: false, celebrations: [] };
+  const d: ReflectDraft = { date, step: 'skipped', plan, earlier, ends, moveIds: [], mergeIds: [], note: '', qiyam: [], qiyamNothing: false, celebrations: [] };
   return enter(d, ctx, steps(d, ctx)[0], repo);
 }
 
@@ -117,11 +118,14 @@ const updateItem = (d: ReflectDraft, id: string, fields: object): ReflectDraft =
 export const setReason = (d: ReflectDraft, itemId: string, reason: SkipReason, note?: string) =>
   updateItem(d, itemId, { skipReason: reason, skipNote: reason === 'other' ? note : undefined });
 
-// Step 2: moving is always my choice [D20]
-export const toggleMove = (d: ReflectDraft, itemId: string): ReflectDraft => ({
-  ...d,
-  moveIds: d.moveIds.includes(itemId) ? d.moveIds.filter((id) => id !== itemId) : [...d.moveIds, itemId],
-});
+// Step 2: moving is always my choice [D20]. `merge`: "Merge into <Weekday> HH:MM" was picked (F85).
+export const toggleMove = (d: ReflectDraft, itemId: string, merge = false): ReflectDraft =>
+  d.moveIds.includes(itemId)
+    ? { ...d, moveIds: d.moveIds.filter((id) => id !== itemId), mergeIds: d.mergeIds.filter((id) => id !== itemId) }
+    : { ...d, moveIds: [...d.moveIds, itemId], mergeIds: merge ? [...d.mergeIds, itemId] : d.mergeIds };
+// F85 RF-2b: turning Move on asks first when tomorrow's template already has this activity.
+export const moveCopy = (d: ReflectDraft, ctx: ReflectContext, repo: Repository, itemId: string) =>
+  templateCopyFor(repo.plan(tomorrowOf(d)), d.plan.items.find((i) => i.id === itemId)?.activityId, planCtx(ctx, tomorrowOf(d)));
 
 // Step 3: yes / partly / no writes the Highlight's outcome, the only place the streak reads [D27].
 export const rateHighlight = (d: ReflectDraft, answer: 'yes' | 'partly' | 'no') =>

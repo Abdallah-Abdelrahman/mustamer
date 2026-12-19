@@ -5,14 +5,14 @@ import { ActionSheetIOS, Text, TextInput, View } from 'react-native';
 import { applyEvent } from '../core/actions';
 import { addDays, formatMin, weekday, type PlanDate } from '../core/calendar';
 import { liveActivities, saveOneOff, startAt } from '../core/library';
-import { addMoved, addTask, applySlide, addEveryWeek, addOneOff, asksEveryWeek, editTask, everyWeek, HIGHLIGHT_TIME_ERROR, highlightStart, highlightTimeError, newItem, plannedOf, removeTask, resolveClash, setHighlight, type Clash, type DayPlan, type PlanContext, type PlanItem, type Slot } from '../core/plan';
+import { addMoved, addTask, applySlide, addEveryWeek, addOneOff, asksEveryWeek, editTask, everyWeek, HIGHLIGHT_TIME_ERROR, highlightStart, highlightTimeError, newItem, plannedOf, removeTask, resolveClash, setHighlight, templateCopyFor, type Clash, type DayPlan, type PlanContext, type PlanItem, type Slot } from '../core/plan';
 import { aroundText, isBefore, type AroundPrayer, type Prayer } from '../core/prayer';
 import { BUILTIN_SOUNDS } from '../core/sounds';
 import { repo } from './db';
 import { DAY_NAMES, hhmm, PRAYERS } from './fields';
 import { addMin, Btn, Chip, confirm, ErrorText, Group, Kicker, nextFreeSlot, Row, Segmented, Sheet, SlotPicker, TimeSheet, toast } from './kit';
 import { C, R, s } from './theme';
-import { planOf, range, slotOf, type Day } from './Today';
+import { contextOf, planOf, range, slotOf, type Day } from './Today';
 
 const MIN = 60_000;
 const minutesOf = (i?: PlanItem) => (i?.plannedStart && i.plannedEnd ? Math.round((+i.plannedEnd - +i.plannedStart) / MIN) : undefined);
@@ -79,16 +79,23 @@ export function TaskSheet({ day, ctx, item, close }: { day: Day; ctx: PlanContex
     );
   };
 
-  const moveToTomorrow = (i: PlanItem) => {
+  const moveToTomorrow = (i: PlanItem, merge = false) => {
     const tomorrow = addDays(date, 1);
     const before = { today: plan, tomorrow: planOf(tomorrow) };
-    repo.savePlan(addMoved(before.tomorrow, [i]));
+    repo.savePlan(addMoved(before.tomorrow, [i], merge ? [i.id] : []));
     day.save(removeTask(plan, i.id));
     close();
     toast(`${i.title} moved to tomorrow`, () => {
       repo.savePlan(before.tomorrow);
       day.save(before.today);
     });
+  };
+  // F86 SH-1h (D20): asks first when tomorrow's template already has this activity; Cancel leaves it here.
+  const askThenMove = (i: PlanItem) => {
+    const tomorrow = addDays(date, 1);
+    const copy = templateCopyFor(repo.plan(tomorrow), i.activityId, contextOf(tomorrow));
+    if (!copy) return moveToTomorrow(i);
+    askMove(i.title, tomorrow, copy.start, (merge) => moveToTomorrow(i, merge));
   };
 
   return (
@@ -202,7 +209,7 @@ export function TaskSheet({ day, ctx, item, close }: { day: Day; ctx: PlanContex
               }}
             />
           )}
-          {date === today && item.outcome === 'pending' && !item.actualStart && <Row label="Move to tomorrow" icon={ArrowRight} onPress={() => moveToTomorrow(item)} />}
+          {date === today && item.outcome === 'pending' && !item.actualStart && <Row label="Move to tomorrow" icon={ArrowRight} onPress={() => askThenMove(item)} />}
         </Group>
       )}
 
@@ -263,6 +270,22 @@ function OffsetSheet({ value, before, onCancel, onDone }: { value: number; befor
       />
       <Segmented options={['before', 'after'] as const} value={b ? 'before' : 'after'} onChange={(x) => setB(x === 'before')} />
     </Sheet>
+  );
+}
+
+// F85 RF-2b, F86 SH-1h (D20): the task's activity is already in that day's plan from the template. Merge or a
+// second session; Cancel calls nothing.
+export function askMove(title: string, date: PlanDate, start: Date, onPick: (merge: boolean) => void) {
+  const name = DAY_NAMES[weekday(date)];
+  ActionSheetIOS.showActionSheetWithOptions(
+    {
+      title: `Move ${title}`,
+      message: `It is already in ${name}'s plan at ${hhmm(start)}, from your template.`,
+      options: [`Merge into ${name} ${hhmm(start)}`, 'Add a second session', 'Cancel'],
+      cancelButtonIndex: 2,
+      tintColor: C.gold,
+    },
+    (i) => i < 2 && onPick(i === 0),
   );
 }
 
