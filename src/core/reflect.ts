@@ -123,9 +123,13 @@ export const toggleMove = (d: ReflectDraft, itemId: string, merge = false): Refl
   d.moveIds.includes(itemId)
     ? { ...d, moveIds: d.moveIds.filter((id) => id !== itemId), mergeIds: d.mergeIds.filter((id) => id !== itemId) }
     : { ...d, moveIds: [...d.moveIds, itemId], mergeIds: merge ? [...d.mergeIds, itemId] : d.mergeIds };
-// F85 RF-2b: turning Move on asks first when tomorrow's template already has this activity.
-export const moveCopy = (d: ReflectDraft, ctx: ReflectContext, repo: Repository, itemId: string) =>
-  templateCopyFor(repo.plan(tomorrowOf(d)), d.plan.items.find((i) => i.id === itemId)?.activityId, planCtx(ctx, tomorrowOf(d)));
+// F85 RF-2b: turning Move on asks first when tomorrow's template already has this activity. Once another task of
+// that activity took the copy with Merge, the next one is not asked and moves as a second session [D20].
+export function moveCopy(d: ReflectDraft, ctx: ReflectContext, repo: Repository, itemId: string) {
+  const activityId = d.plan.items.find((i) => i.id === itemId)?.activityId;
+  const taken = d.plan.items.some((i) => i.id !== itemId && d.mergeIds.includes(i.id) && i.activityId === activityId);
+  return taken ? undefined : templateCopyFor(repo.plan(tomorrowOf(d)), activityId, planCtx(ctx, tomorrowOf(d)));
+}
 
 // Step 3: yes / partly / no writes the Highlight's outcome, the only place the streak reads [D27].
 export const rateHighlight = (d: ReflectDraft, answer: 'yes' | 'partly' | 'no') =>
