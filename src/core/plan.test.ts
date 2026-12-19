@@ -1,6 +1,6 @@
 import { atLocal, localTime } from './calendar';
 import { seedLibrary, type Library } from './library';
-import { addEveryWeek, addMoved, addOneOff, addTask, asksEveryWeek, buildPlan, editTask, everyWeek, highlightStart, newItem, overlaps, resolveClash, setHighlight, syncTemplate, templateCopyFor, type DayPlan, type PlanContext } from './plan';
+import { addEveryWeek, addMoved, addOneOff, addTask, asksEveryWeek, buildPlan, editTask, everyWeek, highlightStart, newItem, overlaps, resolveClash, moveInto, setHighlight, syncTemplate, templateCopyFor, type DayPlan, type PlanContext } from './plan';
 import { startAt } from './library';
 
 const tz = 'Africa/Cairo';
@@ -285,6 +285,22 @@ describe('move when the next day already has it', () => {
     expect(templateCopyFor(undefined, 'act-read', next)).toBeUndefined();
     expect(templateCopyFor(undefined, undefined, next)).toBeUndefined();
     expect(ok(buildPlan(undefined, next, [read], undefined, ['r'])).items.filter((i) => i.movedFromItemId === 'r').map((i) => i.unscheduled)).toEqual([true]);
+  });
+
+  test('Merge from the task sheet into a saved but unsynced next-day plan still finds the template copy', () => {
+    const stale: DayPlan = { date: sun, status: 'projected', items: [], droppedEntryIds: [] }; // saved before the entry existed
+    expect(templateCopyFor(stale, 'ps', next)).toEqual({ entryId: 'e1', start: u('12:15') });
+    expect(psItems(moveInto(stale, next, src, true)).map((i) => [i.entryId, i.plannedStart, i.unscheduled, i.movedFromItemId, i.moveCount])).toEqual([['e1', u('12:15'), false, 'src', 2]]);
+  });
+
+  test('two moves of the same activity, both Merge: one merged copy, one second session, both links kept', () => {
+    const src2 = { ...src, id: 'src2', moveCount: 0 };
+    const both = ok(buildPlan(undefined, next, [src, src2], undefined, ['src', 'src2']));
+    expect(psItems(both).map((i) => [i.entryId, i.unscheduled, i.movedFromItemId, i.moveCount])).toEqual([
+      ['e1', false, 'src', 2],
+      [undefined, true, 'src2', 1],
+    ]);
+    expect(templateCopyFor(both, 'ps', next)).toBeUndefined(); // a later move is not asked again
   });
 
   test('a hand-edited or started template copy still counts as already planned', () => {

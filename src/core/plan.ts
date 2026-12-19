@@ -129,8 +129,9 @@ export function syncTemplate(existing: DayPlan | undefined, ctx: PlanContext): D
 }
 
 // D20 (F85, F86): the next day's template copy of an activity (a prayer never): hand-edited or started still counts.
+// A copy that already carries a merged move is taken, so a second move of that activity is a second session.
 const copyOf = (items: PlanItem[], activityId?: string) =>
-  activityId ? items.find((i) => i.entryId && i.activityId === activityId && !i.unscheduled && !isPrayerItem(i)) : undefined;
+  activityId ? items.find((i) => i.entryId && i.activityId === activityId && !i.unscheduled && !i.movedFromItemId && !isPrayerItem(i)) : undefined;
 // Moving a task whose activity is already in that day's plan from the template asks first: its entry and time, or
 // nothing. `next` is that day's saved plan, if any; `ctx` is that day's.
 export function templateCopyFor(next: DayPlan | undefined, activityId: string | undefined, ctx: PlanContext): { entryId: string; start: Date } | undefined {
@@ -151,6 +152,11 @@ export function addMoved(plan: DayPlan, sources: PlanItem[], mergeIds: string[] 
   }
   return { ...plan, items };
 }
+
+// D20 (F86 SH-1h): a task's "Move to tomorrow". The next day's saved plan is synced once, the same plan
+// templateCopyFor asked about, so a Merge always finds the copy it named.
+export const moveInto = (next: DayPlan | undefined, ctx: PlanContext, item: PlanItem, merge: boolean): DayPlan =>
+  addMoved(syncTemplate(next, ctx), [item], merge ? [item.id] : []);
 
 // One Highlight per plan, pinned with its time slot [D24]. Replaces any earlier pick.
 // A library pick that is already planned that day makes that item the Highlight, moved to the slot [D24].

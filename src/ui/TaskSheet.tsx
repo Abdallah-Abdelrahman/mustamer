@@ -5,7 +5,7 @@ import { ActionSheetIOS, Text, TextInput, View } from 'react-native';
 import { applyEvent } from '../core/actions';
 import { addDays, formatMin, weekday, type PlanDate } from '../core/calendar';
 import { liveActivities, saveOneOff, startAt } from '../core/library';
-import { addMoved, addTask, applySlide, addEveryWeek, addOneOff, asksEveryWeek, editTask, everyWeek, HIGHLIGHT_TIME_ERROR, highlightStart, highlightTimeError, newItem, plannedOf, removeTask, resolveClash, setHighlight, templateCopyFor, type Clash, type DayPlan, type PlanContext, type PlanItem, type Slot } from '../core/plan';
+import { addTask, applySlide, addEveryWeek, addOneOff, asksEveryWeek, editTask, everyWeek, HIGHLIGHT_TIME_ERROR, highlightStart, highlightTimeError, newItem, plannedOf, moveInto, removeTask, resolveClash, setHighlight, templateCopyFor, type Clash, type DayPlan, type PlanContext, type PlanItem, type Slot } from '../core/plan';
 import { aroundText, isBefore, type AroundPrayer, type Prayer } from '../core/prayer';
 import { BUILTIN_SOUNDS } from '../core/sounds';
 import { repo } from './db';
@@ -82,7 +82,7 @@ export function TaskSheet({ day, ctx, item, close }: { day: Day; ctx: PlanContex
   const moveToTomorrow = (i: PlanItem, merge = false) => {
     const tomorrow = addDays(date, 1);
     const before = { today: plan, tomorrow: planOf(tomorrow) };
-    repo.savePlan(addMoved(before.tomorrow, [i], merge ? [i.id] : []));
+    repo.savePlan(moveInto(repo.plan(tomorrow), contextOf(tomorrow), i, merge));
     day.save(removeTask(plan, i.id));
     close();
     toast(`${i.title} moved to tomorrow`, () => {
