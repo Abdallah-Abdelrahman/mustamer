@@ -33,6 +33,7 @@ import {
   SKIP_REASONS,
   startReflect,
   toExplain,
+  moveCopy,
   toggleMove,
   type ReflectContext,
   type ReflectDraft,
@@ -45,7 +46,7 @@ import { repo } from './db';
 import { hhmm } from './fields';
 import { addMin, Btn, Chip, EmptyState, ErrorText, Group, Kicker, Row, Sheet, SlotPicker, Tag, TimeSheet } from './kit';
 import { C, R, s } from './theme';
-import { AroundChoice, AroundRow, ClashNote, NO_AROUND, type Around } from './TaskSheet';
+import { AroundChoice, AroundRow, askMove, ClashNote, NO_AROUND, type Around } from './TaskSheet';
 import { dayTitle, HighlightCard, slotOf, WeekStrip } from './Today';
 import { Jar, openDatesNow } from './Week';
 
@@ -280,8 +281,14 @@ function SkippedStep({ draft, set }: StepProps) {
   );
 }
 
-// F26 RF-2: moving is my choice; nothing moves by itself [D20].
-function MoveStep({ draft, set }: StepProps) {
+// F26 RF-2: moving is my choice; nothing moves by itself [D20]. F85 RF-2b: turning Move on asks first when
+// tomorrow's template already has the activity; Cancel leaves it on Leave.
+function MoveStep({ draft, ctx, set }: StepProps) {
+  const toggle = (id: string, title: string) => {
+    const copy = !draft.moveIds.includes(id) && moveCopy(draft, ctx, repo, id);
+    if (!copy) return set(toggleMove(draft, id));
+    askMove(title, addDays(draft.date, 1), copy.start, (merge) => set(toggleMove(draft, id, merge)));
+  };
   return (
     <>
       <Group style={{ backgroundColor: C.s1 }}>
@@ -291,7 +298,7 @@ function MoveStep({ draft, set }: StepProps) {
             <Row
               key={i.id}
               label={`${i.title}${i.outcome === 'partly' ? ' · partly' : ''}${i.moveCount ? ` · moved ${i.moveCount}x` : ''}`}
-              onPress={() => set(toggleMove(draft, i.id))}
+              onPress={() => toggle(i.id, i.title)}
               right={
                 <View style={[s.row, { gap: 4 }]}>
                   {on && <Check size={14} color={C.gold} />}

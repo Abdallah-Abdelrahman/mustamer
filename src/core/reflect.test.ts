@@ -1,7 +1,7 @@
 import { atLocal, isFinal } from './calendar';
 import { seedLibrary } from './library';
 import type { DayPlan, PlanItem } from './plan';
-import { changeTomorrowHighlight, finishReflect, historyNeedsPage, next, reflectBar, runningOf, setEnd, qiyamNothing, rateHighlight, setFocus, setReason, startReflect, toggleMove, type ReflectContext, type ReflectDraft } from './reflect';
+import { changeTomorrowHighlight, finishReflect, historyNeedsPage, next, reflectBar, runningOf, setEnd, qiyamNothing, moveCopy, rateHighlight, setFocus, setReason, startReflect, toggleMove, type ReflectContext, type ReflectDraft } from './reflect';
 import { createRepository, memoryRows } from './repository';
 
 const tz = 'Africa/Cairo';
@@ -128,4 +128,29 @@ test("at 02:59 on Monday the bar is Sunday's, open until Fajr, and Start reflect
   expect(ok(startReflect(repo, ctx)).date).toBe(sun);
   expect(bar(at(mon, '05:01'))).toEqual({ date: mon, state: 'tonight' }); // Sunday's bar is gone
   expect(isFinal(sun, false, at(mon, '05:01'), fajrOf)).toBe(true);
+});
+
+test('two tasks of one activity: only the first Merge is offered; the second moves as a second session [D20, F85]', () => {
+  const repo = createRepository(memoryRows());
+  const ps = { id: 'ps', name: 'Problem-solving', defaultDurationMin: 45, soundId: 's1', seeded: false };
+  const lib = { activities: [...seedLibrary().activities, ps], entries: [{ id: 'e1', weekday: 'sat' as const, activityId: 'ps', timing: '12:15' }] };
+  const a = { ...item('a', '09:00'), activityId: 'ps' };
+  const b = { ...item('b', '10:00'), activityId: 'ps' };
+  repo.savePlan({ date: fri, status: 'built', droppedEntryIds: [], items: [a, b] });
+  const ctx: ReflectContext = { now: at(fri, '21:30'), timeZone: tz, lib, prayersOf: t, weeklyReviewDay: 'thu', firstDay: fri };
+
+  let d: ReflectDraft = ok(startReflect(repo, ctx));
+  d = ok(next(setReason(setReason(d, 'a', 'tired'), 'b', 'tired'), ctx, repo));
+  expect(d.step).toBe('move');
+  expect(moveCopy(d, ctx, repo, 'a')).toEqual({ entryId: 'e1', start: at(sat, '12:15') });
+  d = toggleMove(d, 'a', true);
+  expect(moveCopy(d, ctx, repo, 'b')).toBeUndefined();
+  d = ok(next(toggleMove(d, 'b'), ctx, repo));
+  d = ok(next(setFocus(d, 3), ctx, repo));
+  d = ok(next(qiyamNothing(d), ctx, repo));
+  expect(d.step).toBe('tomorrow');
+  expect(d.tomorrow!.items.filter((i) => i.activityId === 'ps').map((i) => [i.entryId, i.plannedStart, i.unscheduled, i.movedFromItemId])).toEqual([
+    ['e1', at(sat, '12:15'), false, 'a'],
+    [undefined, undefined, true, 'b'],
+  ]);
 });

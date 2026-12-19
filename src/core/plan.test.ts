@@ -1,6 +1,6 @@
 import { atLocal, localTime } from './calendar';
 import { seedLibrary, type Library } from './library';
-import { addEveryWeek, addMoved, addOneOff, addTask, asksEveryWeek, buildPlan, editTask, everyWeek, highlightStart, newItem, overlaps, resolveClash, setHighlight, syncTemplate, type DayPlan, type PlanContext } from './plan';
+import { addEveryWeek, addMoved, addOneOff, addTask, asksEveryWeek, buildPlan, editTask, everyWeek, highlightStart, newItem, overlaps, resolveClash, moveInto, setHighlight, syncTemplate, templateCopyFor, type DayPlan, type PlanContext } from './plan';
 import { startAt } from './library';
 
 const tz = 'Africa/Cairo';
@@ -248,5 +248,65 @@ describe('the Highlight is never a duplicate', () => {
     const read = newItem(date, tz, { title: 'Read', plannedStart: t('06:30'), plannedEnd: t('07:00') });
     const both = overlaps({ ...synced, items: [...synced.items, read] });
     expect([both.has(h.id), both.has(read.id)]).toEqual([true, true]);
+  });
+});
+
+// D20 (F85, F86): moving a task whose activity is already in the next day's plan from the template.
+describe('move when the next day already has it', () => {
+  const sun = '2026-12-13';
+  const u = (hhmm: string) => atLocal(sun, hhmm, tz);
+  const ps = { id: 'ps', name: 'Problem-solving', defaultDurationMin: 45, soundId: 's1', seeded: false };
+  const lib: Library = { activities: [...seedLibrary().activities, ps], entries: [{ id: 'e1', weekday: 'sun', activityId: 'ps', timing: '12:15' }] };
+  const next: PlanContext = { date: sun, lib, prayers: { fajr: u('05:00'), sunrise: u('06:30'), dhuhr: u('11:50'), asr: u('14:40'), maghrib: u('17:00'), isha: u('18:20') }, timeZone: tz };
+  const src = newItem(date, tz, { id: 'src', activityId: 'ps', title: 'Problem-solving', moveCount: 1, outcome: 'missed' });
+  const ok = (r: DayPlan | string) => {
+    if (typeof r === 'string') throw new Error(r);
+    return r;
+  };
+  const psItems = (p: DayPlan) => p.items.filter((i) => i.activityId === 'ps');
+
+  test('Merge: one item, the template time and entry, moved 2x; a later sync adds no second copy', () => {
+    expect(templateCopyFor(undefined, 'ps', next)).toEqual({ entryId: 'e1', start: u('12:15') });
+    const merged = ok(buildPlan(undefined, next, [src], undefined, ['src']));
+    const shape = (p: DayPlan) => psItems(p).map((i) => [i.entryId, i.plannedStart, i.unscheduled, i.movedFromItemId, i.moveCount]);
+    expect(shape(merged)).toEqual([['e1', u('12:15'), false, 'src', 2]]);
+    expect(shape(syncTemplate(merged, next))).toEqual(shape(merged));
+  });
+
+  test('Add a second session: two items, the moved one unscheduled', () => {
+    expect(psItems(ok(buildPlan(undefined, next, [src]))).map((i) => [i.entryId, i.unscheduled])).toEqual([
+      ['e1', false],
+      [undefined, true],
+    ]);
+  });
+
+  test('no template copy: no question, and the move lands unscheduled as before', () => {
+    const read = { ...src, id: 'r', activityId: 'act-read', title: 'Read' };
+    expect(templateCopyFor(undefined, 'act-read', next)).toBeUndefined();
+    expect(templateCopyFor(undefined, undefined, next)).toBeUndefined();
+    expect(ok(buildPlan(undefined, next, [read], undefined, ['r'])).items.filter((i) => i.movedFromItemId === 'r').map((i) => i.unscheduled)).toEqual([true]);
+  });
+
+  test('Merge from the task sheet into a saved but unsynced next-day plan still finds the template copy', () => {
+    const stale: DayPlan = { date: sun, status: 'projected', items: [], droppedEntryIds: [] }; // saved before the entry existed
+    expect(templateCopyFor(stale, 'ps', next)).toEqual({ entryId: 'e1', start: u('12:15') });
+    expect(psItems(moveInto(stale, next, src, true)).map((i) => [i.entryId, i.plannedStart, i.unscheduled, i.movedFromItemId, i.moveCount])).toEqual([['e1', u('12:15'), false, 'src', 2]]);
+  });
+
+  test('two moves of the same activity, both Merge: one merged copy, one second session, both links kept', () => {
+    const src2 = { ...src, id: 'src2', moveCount: 0 };
+    const both = ok(buildPlan(undefined, next, [src, src2], undefined, ['src', 'src2']));
+    expect(psItems(both).map((i) => [i.entryId, i.unscheduled, i.movedFromItemId, i.moveCount])).toEqual([
+      ['e1', false, 'src', 2],
+      [undefined, true, 'src2', 1],
+    ]);
+    expect(templateCopyFor(both, 'ps', next)).toBeUndefined(); // a later move is not asked again
+  });
+
+  test('a hand-edited or started template copy still counts as already planned', () => {
+    const copy = syncTemplate(undefined, next).items.find((i) => i.entryId === 'e1')!;
+    const withCopy = (fields: object): DayPlan => ({ ...syncTemplate(undefined, next), items: [...syncTemplate(undefined, next).items.filter((i) => i !== copy), { ...copy, ...fields }] });
+    expect(templateCopyFor(withCopy({ editedByHand: true, plannedStart: u('15:00'), plannedEnd: u('15:45') }), 'ps', next)).toEqual({ entryId: 'e1', start: u('15:00') });
+    expect(templateCopyFor(withCopy({ actualStart: u('12:20') }), 'ps', next)).toEqual({ entryId: 'e1', start: u('12:15') });
   });
 });
