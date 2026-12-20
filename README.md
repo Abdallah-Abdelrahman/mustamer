@@ -17,3 +17,9 @@ Personal iPhone app based on the *Make Time* method (Highlight, Reflect): a dail
 - `src/ui`: React Native screens.
 
 `npm run lint`, `npm run typecheck`, `npm test` run on every PR (Linux). The unsigned IPA is built on macOS only for `v*` tags or a manual run of the **IPA** workflow, and published as a release asset.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
+
+The adhan in `assets/sounds/a1-adhan.caf` is a 29.5 s cut of "The Adhan - Muslim Call to Prayer" by Aaqib Azeez (Wikimedia Commons, CC0). The other alert sounds are generated for this project and fall under the MIT license.

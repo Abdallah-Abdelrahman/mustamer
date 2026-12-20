@@ -1,6 +1,7 @@
 {
   "name": "mustamer",
   "version": "1.0.0",
+  "license": "MIT",
   "main": "index.ts",
   "dependencies": {
     "@react-native-community/datetimepicker": "9.2.1",
