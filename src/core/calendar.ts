@@ -55,8 +55,16 @@ export function reflectDate(now: Date, timeZone: string, fajrOf: FajrOf): PlanDa
 export const isFinal = (date: PlanDate, reflectDone: boolean, now: Date, fajrOf: FajrOf): boolean =>
   reflectDone || now >= fajrOf(addDays(date, 1));
 
-// "Thu 17 Dec", in English whatever the phone's locale [D31, F84].
-export const dayDate = (d: PlanDate): string => DateTime.fromISO(d, { locale: 'en-GB' }).toFormat('ccc d LLL');
+// Names come from these tables, not Intl: Hermes on iOS gives Luxon null names ("null 20 null") [D31, F84].
+const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']; // Luxon weekday 1..7
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+// "Thursday", in English whatever the phone's locale.
+export const dayName = (d: PlanDate): string => DAY_NAMES[DateTime.fromISO(d).weekday - 1];
+// "Thu 17 Dec", in English whatever the phone's locale.
+export const dayDate = (d: PlanDate): string => {
+  const t = DateTime.fromISO(d);
+  return `${DAY_NAMES[t.weekday - 1].slice(0, 3)} ${t.day} ${MONTHS[t.month - 1]}`;
+};
 
 // Every duration in UI text, no space before the unit: "45min", "1h 30min", "2h" [D78, F9].
 export const formatMin = (min: number): string => {

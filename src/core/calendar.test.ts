@@ -1,4 +1,4 @@
-import { atLocal, canStartAt, dayCutoff, formatHours, formatMin, isFinal, pickerMonth, reflectDate, weekStart, weekday } from './calendar';
+import { atLocal, canStartAt, dayCutoff, dayDate, dayName, formatHours, formatMin, isFinal, pickerMonth, reflectDate, weekStart, weekday } from './calendar';
 
 const tz = 'Africa/Cairo';
 const fajrOf = (date: string) => atLocal(date, '05:00', tz);
@@ -73,4 +73,18 @@ test('the week picker: Sat to Fri rows from the week of day 1 up to this week; m
   const nov = pickerMonth('2026-11', '2026-11-25', '2026-12-15');
   expect(nov.weeks.map((w) => w.open)).toEqual([false, false, false, true, true]); // the week holding day 1 opens
   expect([nov.prev, nov.next]).toEqual([undefined, '2026-12']);
+});
+
+test('day names never come from Intl: Hermes on iOS has none ("null 20 null") [D31, F84]', () => {
+  const real = Intl.DateTimeFormat;
+  const spy = jest.spyOn(Intl, 'DateTimeFormat').mockImplementation(((...args: ConstructorParameters<typeof Intl.DateTimeFormat>) => {
+    const f = new real(...args);
+    // Like Hermes: the numbers work, the names don't.
+    return Object.assign(Object.create(f), { formatToParts: (d?: Date) => f.formatToParts(d).map((p) => (['weekday', 'month'].includes(p.type) ? { ...p, value: null } : p)) });
+  }) as unknown as typeof Intl.DateTimeFormat);
+  try {
+    expect([dayDate('2026-12-20'), dayDate('2026-12-17'), dayName('2026-12-19')]).toEqual(['Sun 20 Dec', 'Thu 17 Dec', 'Saturday']);
+  } finally {
+    spy.mockRestore();
+  }
 });
