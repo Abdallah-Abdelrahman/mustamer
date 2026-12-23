@@ -1,5 +1,5 @@
 import { DateTime } from 'luxon';
-import { addDays, atLocal, dayCutoff, formatMin, weekday, type FajrOf, type PlanDate, type Weekday } from './calendar';
+import { addDays, atLocal, dayCutoff, dayName, formatMin, localDate, weekday, type FajrOf, type PlanDate, type Weekday } from './calendar';
 import { reflectTimeOf, reviewCounts } from './reflect';
 import { ADHAN_SOUND, type Library } from './library';
 import type { DayPlan, PlanItem } from './plan';
@@ -48,7 +48,7 @@ const EXTRAS_HOURS = 36; // heads-ups and nudges only this far ahead [D17]
 const RESERVE = 4; // free slots for snoozes and the warning [D17]
 
 const plus = (d: Date, min: number) => new Date(d.getTime() + min * MIN);
-const fmt = (d: Date, tz: string, f = 'HH:mm') => DateTime.fromJSDate(d, { zone: tz }).setLocale('en-GB').toFormat(f);
+const fmt = (d: Date, tz: string) => DateTime.fromJSDate(d, { zone: tz }).setLocale('en-GB').toFormat('HH:mm');
 
 function taskAlerts(item: PlanItem, input: PlannerInput): WantedNotification[] {
   if (!item.plannedStart || item.unscheduled || item.outcome !== 'pending' || item.before) return [];
@@ -127,7 +127,7 @@ function reminders(input: PlannerInput): WantedNotification[] {
       // Only within the heads-up horizon (tonight's), so far nights don't take budget slots [D17].
       const late = atLocal(addDays(p.date, 1), '00:30', tz);
       if (late > reflectAt && late < input.fajrOf(addDays(p.date, 1)) && late.getTime() <= input.now.getTime() + EXTRAS_HOURS * 3600_000)
-        out.push({ id: `${p.date}:reflect:1`, kind: 'reflect', at: late, title: `${fmt(atLocal(p.date, '12:00', tz), tz, 'cccc')}'s Reflect is still open until Fajr`, body: "Close the day and pick tomorrow's Highlight.", soundId: sounds.reflect, category: 'reflect-open' });
+        out.push({ id: `${p.date}:reflect:1`, kind: 'reflect', at: late, title: `${dayName(p.date)}'s Reflect is still open until Fajr`, body: "Close the day and pick tomorrow's Highlight.", soundId: sounds.reflect, category: 'reflect-open' });
     }
     // The review normally runs as Reflect's last step; it gets its own reminder only at a different time [D35].
     if (weekday(p.date) === input.weeklyReviewDay && !input.reviewedDates.includes(p.date) && reviewCounts(p.date, input.firstDay)) {
@@ -183,7 +183,7 @@ export function planNotifications(input: PlannerInput): WantedNotification[] {
       kind: 'warning',
       at: last.at,
       title: 'Open Mustamer',
-      body: `Alerts run out after ${fmt(last.at, input.timeZone, 'cccc')}. Open the app to keep them coming.`,
+      body: `Alerts run out after ${dayName(localDate(last.at, input.timeZone))}. Open the app to keep them coming.`,
       soundId: input.sounds.task,
     });
   return wanted;

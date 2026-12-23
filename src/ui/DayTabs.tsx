@@ -136,7 +136,7 @@ export function ActionTab({ day, readOnly }: { day: Day; readOnly?: boolean }) {
   const { plan, date } = day;
   const items = plan.items
     .filter((i) => !i.unscheduled && !i.before && (i.actualStart || i.outcome !== 'pending'))
-    .sort((a, b) => +(a.plannedStart ?? 0) - +(b.plannedStart ?? 0));
+    .sort((a, b) => +(a.actualStart ?? a.plannedStart ?? 0) - +(b.actualStart ?? b.plannedStart ?? 0)); // F9: by the time each row shows
   const qiyam = readOnly ? [] : repo.qiyam(date, date);
   const locked = readOnly || !!contextOf(date).final;
 
