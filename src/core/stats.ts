@@ -258,7 +258,6 @@ function rows(rated: Rated[], keyOf: (r: Rated) => string | undefined, nameOf: (
 }
 
 const times = (n: number) => (n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`);
-const most = <T,>(xs: T[]) => xs.reduce<{ x?: T; n: number }>((m, x) => { const n = xs.filter((y) => y === x).length; return n > m.n ? { x, n } : m; }, { n: 0 }).x;
 
 export function highlightBreakdown(history: { plans: DayPlan[]; reflections: Reflection[] }, today: PlanDate): HighlightBreakdown | undefined {
   const from = addDays(today, -27);
@@ -276,7 +275,9 @@ export function highlightBreakdown(history: { plans: DayPlan[]; reflections: Ref
   const wins = rows(rated, (r) => r.window, (r) => WINDOWS[r.window!].label);
   const [a, w] = [acts[0], wins[0] && WINDOWS[wins[0].key as Window]];
   const z = acts.length > 1 && acts.at(-1)!.short > 0 && acts.at(-1)!.avg < a.avg ? acts.at(-1)! : undefined;
-  const zw = z && most(rated.filter((r) => key(r.item) === z.key).map((r) => r.window));
+  // The window is named only when all of the worst activity's shorts fell in it; then the count is that window's.
+  const shorts = z ? rated.filter((r) => key(r.item) === z.key && r.rating === 1) : [];
+  const zw = new Set(shorts.map((r) => r.window)).size === 1 ? shorts[0].window : undefined;
   const sentence = (parts: (string | false | undefined)[]) => parts.filter(Boolean).join(' ') || undefined;
   return {
     activities: acts.slice(0, 3),
@@ -287,6 +288,6 @@ export function highlightBreakdown(history: { plans: DayPlan[]; reflections: Ref
       a && (a.beyond ? `${a.name} went beyond plan ${a.beyond} of ${a.count} times.` : `${a.name} went best (${a.avg.toFixed(1)} of 3).`),
       w && `${w.best} went best (${wins[0].avg.toFixed(1)} of 3).`,
     ]),
-    change: z && sentence([`${z.name}${zw ? ` ${WINDOWS[zw].when}` : ''} fell short ${times(z.short)}.`, w && zw !== wins[0].key && `Try it ${w.when}.`]),
+    change: z && sentence([`${z.name}${zw ? ` ${WINDOWS[zw].when}` : ''} fell short ${times(shorts.length)}.`, w && zw && zw !== wins[0].key && `Try it ${w.when}.`]),
   };
 }

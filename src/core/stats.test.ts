@@ -158,7 +158,9 @@ describe('Highlight ratings [Q93, Q94, D22, D27]', () => {
 
   // 8 rated in 4 weeks to Fri 18 Dec, the oldest on 25 Nov. Prayers: Fajr 05:00, Dhuhr 11:50, Asr 14:40, Maghrib 17:00, Isha 18:20.
   const today = day(6);
-  const prayers = (d: string) => (['fajr:05:00', 'dhuhr:11:50', 'asr:14:40', 'maghrib:17:00', 'isha:18:20'] as const).map((x) => item(d, x.slice(0, -6), x.slice(-5), { activityId: `prayer-${x.slice(0, -6)}` }));
+  // On Fridays Jumuah takes Dhuhr's place.
+  const prayers = (d: string) =>
+    ['fajr:05:00', `${new Date(d).getUTCDay() === 5 ? 'jumuah' : 'dhuhr'}:11:50`, 'asr:14:40', 'maghrib:17:00', 'isha:18:20'].map((x) => item(d, x.slice(0, -6), x.slice(-5), { activityId: `prayer-${x.slice(0, -6)}` }));
   const days: [string, string, string, 1 | 2 | 3][] = [
     ['2026-11-25', 'C11y', '09:00', 3],
     ['2026-11-28', 'Read', '15:00', 2],
@@ -181,6 +183,13 @@ describe('Highlight ratings [Q93, Q94, D22, D27]', () => {
     expect(b.best).toBe('Best: C11y, and mornings before Dhuhr.');
     expect(b.well).toBe('C11y went beyond plan 2 of 3 times. Mornings before Dhuhr went best (2.8 of 3).');
     expect(b.change).toBe('Quoriam after Maghrib fell short twice. Try it before Dhuhr.');
+  });
+
+  test('the shorts split over two windows: no window named and no "Try it"; Jumuah counts as Dhuhr', () => {
+    const split = days.map((x): (typeof days)[number] => (x[0] === '2026-12-14' ? ['2026-12-14', 'Quoriam', '09:00', 1] : x)); // once after Maghrib, once before Dhuhr
+    expect(highlightBreakdown(history(split), today)!.change).toBe('Quoriam fell short twice.');
+    const friday = days.map((x): (typeof days)[number] => (x[1] === 'Read' ? [x[0] === '2026-11-28' ? '2026-11-27' : x[0], 'Read', '12:30', x[3]] : x)); // Fri 27 Nov and Fri 11 Dec
+    expect(highlightBreakdown(history(friday), today)!.windows.map((r) => [r.name, r.count])).toContainEqual(['Dhuhr to Asr', 2]);
   });
 
   test('hidden before 4 weeks of ratings or with fewer than 8; no worst sentence when nothing fell short', () => {

@@ -206,3 +206,17 @@ test('a note typed on the How step, before any focus, is kept through Back and N
   d = ok(finishReflect(d, ctx, repo, { newBadges: () => [], refresh: () => {} }));
   expect(repo.reflections(fri, fri).map((r) => r.note)).toEqual(['Calm day']);
 });
+
+test('an "other" note in What slipped is kept through Back and Next and saved trimmed [D20, Q92]', () => {
+  const repo = createRepository(memoryRows());
+  repo.savePlan({ date: fri, status: 'built', droppedEntryIds: [], items: [item('read', '09:00')] });
+  const ctx: ReflectContext = { now: at(fri, '21:30'), timeZone: tz, lib: seedLibrary(), prayersOf: t, weeklyReviewDay: 'thu', firstDay: fri };
+  let d: ReflectDraft = setReason(ok(startReflect(repo, ctx)), 'read', 'other', ' Phone call ');
+  d = ok(prev(ok(next(d, ctx, repo)), ctx, repo));
+  expect([d.step, d.plan.items[0].skipNote]).toEqual(['skipped', ' Phone call ']);
+  d = ok(next(ok(next(d, ctx, repo)), ctx, repo)); // move, then How
+  expect(d.step).toBe('how');
+  d = ok(next(qiyamNothing(ok(next(setFocus(d, 3), ctx, repo))), ctx, repo));
+  ok(finishReflect(d, ctx, repo, { newBadges: () => [], refresh: () => {} }));
+  expect(repo.plan(fri)!.items.map((i) => [i.skipReason, i.skipNote])).toEqual([['other', 'Phone call']]);
+});

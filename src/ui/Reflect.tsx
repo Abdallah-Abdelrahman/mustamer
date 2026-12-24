@@ -281,8 +281,8 @@ function SkippedStep({ draft, set }: StepProps) {
           {i.skipReason === 'other' && (
             <TextInput
               style={s.input}
-              defaultValue={i.skipNote}
-              onEndEditing={(e) => set(setReason(draft, i.id, 'other', e.nativeEvent.text))}
+              value={i.skipNote ?? ''}
+              onChangeText={(t) => set(setReason(draft, i.id, 'other', t))} // every change, so Back or Next keeps it
               placeholder="What happened?"
               placeholderTextColor={C.muted}
               accessibilityLabel={`Note for ${i.title}`}
