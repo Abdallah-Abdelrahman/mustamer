@@ -1,6 +1,6 @@
 import { addDays, formatHours, formatMin, localTime, type PlanDate } from './calendar';
 import { highlightOf, type DayPlan, type Outcome, type PlanItem } from './plan';
-import type { QiyamEntry, Reflection } from './repository';
+import type { HighlightRating, QiyamEntry, Reflection } from './repository';
 
 export type WeeklyStats = {
   skipsByReason: Record<string, number>; // skipped and missed tasks; 'no reason' when none was given
@@ -76,6 +76,7 @@ export type Count = { planned: number; done: number; onTime: number };
 export type KpiDay = {
   date: PlanDate;
   highlight: number | null; // 1 done, 0 not (Q90: no partly)
+  rating?: HighlightRating; // a done Highlight's rating from that night's Reflect [D27]
   tasks: Count | null;
   prayers: Count | null;
   hours: { plannedMin: number; doneMin: number } | null;
@@ -85,7 +86,7 @@ export type KpiDay = {
 type Shown = { value: string; last: string };
 export type WeekKpis = {
   days: KpiDay[];
-  highlight: { done: number; days: number } & Shown;
+  highlight: { done: number; days: number; avg?: number } & Shown; // avg: of the rated done Highlights [Q93]
   tasks: Count & Shown;
   prayers: Count & Shown;
   hours: { plannedMin: number; doneMin: number } & Shown;
@@ -122,6 +123,7 @@ function kpiDay(s: KpiInput, date: PlanDate): KpiDay {
   return {
     date,
     highlight: s.openDates.includes(date) ? null : (HIGHLIGHT[h?.outcome ?? 'missed'] ?? 0),
+    rating: h?.outcome === 'done' && !s.openDates.includes(date) ? s.reflections.find((r) => r.planDate === date)?.highlightRating : undefined,
     tasks: count(tasks),
     prayers,
     hours: { plannedMin: items.reduce((n, i) => n + minutes(i.plannedStart, i.plannedEnd), 0), doneMin: items.reduce((n, i) => n + minutes(i.actualStart, i.actualEnd), 0) },
@@ -130,12 +132,13 @@ function kpiDay(s: KpiInput, date: PlanDate): KpiDay {
 }
 
 const sum = <T,>(xs: (T | null)[], f: (x: T) => number) => xs.reduce((n, x) => n + (x === null ? 0 : f(x)), 0);
+const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : undefined);
 const totals = (days: KpiDay[]) => {
   const t = days.map((d) => d.tasks);
   const p = days.map((d) => d.prayers);
   const hl = days.map((d) => d.highlight).filter((v) => v !== null);
   return {
-    highlight: { done: hl.filter((v) => v === 1).length, days: hl.length },
+    highlight: { done: hl.filter((v) => v === 1).length, days: hl.length, avg: mean(days.flatMap((d) => d.rating ?? [])) },
     tasks: { planned: sum(t, (x) => x.planned), done: sum(t, (x) => x.done), onTime: sum(t, (x) => x.onTime) },
     prayers: { planned: sum(p, (x) => x.planned), done: sum(p, (x) => x.done), onTime: sum(p, (x) => x.onTime) },
     hours: { plannedMin: sum(days.map((d) => d.hours), (x) => x.plannedMin), doneMin: sum(days.map((d) => d.hours), (x) => x.doneMin) },
@@ -156,7 +159,12 @@ export function weekKpis(s: KpiInput): WeekKpis {
   const worst = days.reduce((a, d) => (share(d) < share(a) ? d : a));
   return {
     days,
-    highlight: { ...t.highlight, ...show(t.highlight, prev?.highlight, (x) => `${x.done} of ${x.days}`), value: `${t.highlight.done} of ${t.highlight.days} days` },
+    // Q93 (F34): "3 of 5 · avg 2.6", "Last week 4 of 5 · 2.1"; no average yet, "3 of 5 days".
+    highlight: {
+      ...t.highlight,
+      ...show(t.highlight, prev?.highlight, (x) => `${x.done} of ${x.days}${x.avg ? ` · ${x.avg.toFixed(1)}` : ''}`),
+      value: `${t.highlight.done} of ${t.highlight.days}${t.highlight.avg ? ` · avg ${t.highlight.avg.toFixed(1)}` : ' days'}`,
+    },
     tasks: { ...t.tasks, ...show(t.tasks, prev?.tasks, (x) => `${x.done} of ${x.planned}`) },
     prayers: { ...t.prayers, ...show(t.prayers, prev?.prayers, (x) => `${x.onTime} of ${x.planned}`) },
     hours: { ...t.hours, ...show(t.hours, prev?.hours, (x) => `${formatHours(x.doneMin)} of ${formatHours(x.plannedMin)}`) }, // F34: whole hours in the tile
@@ -179,6 +187,7 @@ export type KpiId = 'highlight' | 'tasks' | 'prayers' | 'hours';
 const cap = (w: string) => w[0].toUpperCase() + w.slice(1);
 const doneLate = (i: PlanItem) => i.outcome === 'done' && !onTime(i);
 const RESULT: Partial<Record<Outcome, string>> = { done: 'done' };
+export const RATING_WORDS: Record<HighlightRating, string> = { 1: 'Fell short', 2: 'As planned', 3: 'Beyond it' }; // [D27, Q95]
 export function dayDetail(d: KpiDay, id: KpiId, timeZone: string): { value: string; rows: { title: string; text: string }[] } | undefined {
   const at = (i: PlanItem) => localTime(i.plannedStart!, timeZone);
   const row = (i: PlanItem, what: string) => ({ title: i.title, text: `${at(i)} · ${what}` });
@@ -206,7 +215,78 @@ export function dayDetail(d: KpiDay, id: KpiId, timeZone: string): { value: stri
   if (id === 'highlight' && d.highlight !== null) {
     const h = d.items.find((i) => i.isHighlight);
     const result = RESULT[h?.outcome ?? 'missed'] ?? 'not done';
-    return { value: result, rows: h ? [row(h, result)] : [] };
+    return { value: result, rows: h ? [row(h, d.rating ? RATING_WORDS[d.rating] : result)] : [] }; // F87: its rating word
   }
   return undefined;
+}
+
+// Q94 A (F87, F31): how the rated Highlights of the last 4 weeks went, by activity and by the prayer window they
+// started in. Rows need 2 ratings, best first, top 3 each. Shown once ratings span 4 weeks and number 8 or more.
+type Window = 'fajr' | 'dhuhr' | 'asr' | 'maghrib' | 'isha';
+const WINDOWS: Record<Window, { label: string; when: string; best: string }> = {
+  fajr: { label: 'Fajr to Dhuhr', when: 'before Dhuhr', best: 'Mornings before Dhuhr' },
+  dhuhr: { label: 'Dhuhr to Asr', when: 'after Dhuhr', best: 'Afternoons after Dhuhr' },
+  asr: { label: 'Asr to Maghrib', when: 'after Asr', best: 'Late afternoons after Asr' },
+  maghrib: { label: 'Maghrib to Isha', when: 'after Maghrib', best: 'Evenings after Maghrib' },
+  isha: { label: 'After Isha', when: 'after Isha', best: 'Nights after Isha' },
+};
+const PRAYER_WINDOW: Record<string, Window> = { 'prayer-fajr': 'fajr', 'prayer-dhuhr': 'dhuhr', 'prayer-jumuah': 'dhuhr', 'prayer-asr': 'asr', 'prayer-maghrib': 'maghrib', 'prayer-isha': 'isha' };
+export type RatingRow = { key: string; name: string; avg: number; count: number; beyond: number; short: number };
+export type HighlightBreakdown = { activities: RatingRow[]; windows: RatingRow[]; best?: string; well?: string; change?: string };
+
+// The window from that day's prayer times; before Fajr (Qiyam) reads as after Isha.
+function windowOf(plan: DayPlan, at?: Date): Window | undefined {
+  if (!at) return undefined;
+  const prayers = plan.items.filter((i) => PRAYER_WINDOW[i.activityId ?? ''] && i.plannedStart && +i.plannedStart <= +at);
+  const last = prayers.sort((a, b) => +a.plannedStart! - +b.plannedStart!).at(-1);
+  return last ? PRAYER_WINDOW[last.activityId!] : 'isha';
+}
+
+type Rated = { item: PlanItem; rating: HighlightRating; window?: Window };
+function rows(rated: Rated[], keyOf: (r: Rated) => string | undefined, nameOf: (r: Rated) => string): RatingRow[] {
+  const out = new Map<string, RatingRow & { sum: number }>();
+  for (const r of rated) {
+    const k = keyOf(r);
+    if (!k) continue;
+    const row = out.get(k) ?? { key: k, name: nameOf(r), avg: 0, count: 0, beyond: 0, short: 0, sum: 0 };
+    out.set(k, { ...row, count: row.count + 1, sum: row.sum + r.rating, beyond: row.beyond + +(r.rating === 3), short: row.short + +(r.rating === 1) });
+  }
+  return [...out.values()]
+    .filter((r) => r.count >= 2) // a clear best or worst needs 2 ratings
+    .map(({ sum: total, ...r }) => ({ ...r, avg: total / r.count }))
+    .sort((a, b) => b.avg - a.avg || b.count - a.count);
+}
+
+const times = (n: number) => (n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`);
+const most = <T,>(xs: T[]) => xs.reduce<{ x?: T; n: number }>((m, x) => { const n = xs.filter((y) => y === x).length; return n > m.n ? { x, n } : m; }, { n: 0 }).x;
+
+export function highlightBreakdown(history: { plans: DayPlan[]; reflections: Reflection[] }, today: PlanDate): HighlightBreakdown | undefined {
+  const from = addDays(today, -27);
+  const rated = history.plans
+    .filter((p) => p.date >= from && p.date <= today)
+    .sort((a, b) => (a.date < b.date ? -1 : 1))
+    .flatMap((p): Rated[] => {
+      const item = highlightOf(p);
+      const rating = history.reflections.find((r) => r.planDate === p.date)?.highlightRating;
+      return item?.outcome === 'done' && rating ? [{ item, rating, window: windowOf(p, item.actualStart ?? item.plannedStart) }] : [];
+    });
+  // 4 weeks of ratings: the oldest falls in the first of the 4 weeks.
+  if (rated.length < 8 || rated[0].item.planDate > addDays(today, -21)) return undefined;
+  const acts = rows(rated, (r) => key(r.item), (r) => r.item.title);
+  const wins = rows(rated, (r) => r.window, (r) => WINDOWS[r.window!].label);
+  const [a, w] = [acts[0], wins[0] && WINDOWS[wins[0].key as Window]];
+  const z = acts.length > 1 && acts.at(-1)!.short > 0 && acts.at(-1)!.avg < a.avg ? acts.at(-1)! : undefined;
+  const zw = z && most(rated.filter((r) => key(r.item) === z.key).map((r) => r.window));
+  const sentence = (parts: (string | false | undefined)[]) => parts.filter(Boolean).join(' ') || undefined;
+  return {
+    activities: acts.slice(0, 3),
+    windows: wins.slice(0, 3),
+    best: a || w ? `Best: ${[a?.name, w && w.best[0].toLowerCase() + w.best.slice(1)].filter(Boolean).join(', and ')}.` : undefined,
+    // Q94 C (F31): what went well and what to change; a sentence with no clear best or worst is left out.
+    well: sentence([
+      a && (a.beyond ? `${a.name} went beyond plan ${a.beyond} of ${a.count} times.` : `${a.name} went best (${a.avg.toFixed(1)} of 3).`),
+      w && `${w.best} went best (${wins[0].avg.toFixed(1)} of 3).`,
+    ]),
+    change: z && sentence([`${z.name}${zw ? ` ${WINDOWS[zw].when}` : ''} fell short ${times(z.short)}.`, w && zw !== wins[0].key && `Try it ${w.when}.`]),
+  };
 }

@@ -1,7 +1,7 @@
 import { addDays, atLocal } from './calendar';
 import type { DayPlan, PlanItem } from './plan';
 import type { Reflection } from './repository';
-import { dayDetail, weekKpis, yAxis, type KpiInput, type WeekKpis } from './stats';
+import { dayDetail, highlightBreakdown, weekKpis, yAxis, type KpiInput, type WeekKpis } from './stats';
 
 // Week Sat 2026-12-12 .. Fri 2026-12-18; the week before starts Sat 2026-12-05.
 const tz = 'Africa/Cairo';
@@ -141,4 +141,52 @@ test('a KPI chart has at most 4 y labels; the top rounds up to the step [D22, F8
   expect(labels(9.5)).toEqual([0, 4, 8, 12]); // hours with minutes
   expect(labels(1)).toEqual([0, 1]);
   expect(labels(40).length).toBe(4); // beyond the list, still 4
+});
+
+describe('Highlight ratings [Q93, Q94, D22, D27]', () => {
+  const rated = (d: string, rating: 1 | 2 | 3): Reflection => ({ ...reflection(d, 3), highlightRating: rating });
+  const hl = (d: string, title: string, start: string, outcome: PlanItem['outcome'] = 'done') =>
+    outcome === 'done' ? done(d, title, start, 0, { isHighlight: true }) : item(d, title, start, { isHighlight: true, outcome });
+
+  test('tile: "2 of 2 · avg 2.5", last week by the same weekday "1 of 2 · 1.0"; a tapped day shows the rating word', () => {
+    const plans = [plan(day(0), [hl(day(0), 'Write', '09:00')]), plan(day(2), [hl(day(2), 'Read', '10:00')]), plan(day(-7), [hl(day(-7), 'Write', '09:00')]), plan(day(-6), [hl(day(-6), 'Read', '09:00', 'missed')]), plan(day(-4), [hl(day(-4), 'Read', '09:00')])];
+    const reflections = [rated(day(0), 3), rated(day(2), 2), rated(day(-7), 1), rated(day(-4), 3)]; // day(-4) is after Mon last week
+    const k = weekKpis(input({ until: day(2), plans, reflections }));
+    expect([k.highlight.value, k.highlight.last]).toEqual(['2 of 2 · avg 2.5', 'Last week 1 of 2 · 1.0']);
+    expect(dayDetail(k.days[0], 'highlight', tz)).toEqual({ value: 'done', rows: [{ title: 'Write', text: '09:00 · Beyond it' }] });
+  });
+
+  // 8 rated in 4 weeks to Fri 18 Dec, the oldest on 25 Nov. Prayers: Fajr 05:00, Dhuhr 11:50, Asr 14:40, Maghrib 17:00, Isha 18:20.
+  const today = day(6);
+  const prayers = (d: string) => (['fajr:05:00', 'dhuhr:11:50', 'asr:14:40', 'maghrib:17:00', 'isha:18:20'] as const).map((x) => item(d, x.slice(0, -6), x.slice(-5), { activityId: `prayer-${x.slice(0, -6)}` }));
+  const days: [string, string, string, 1 | 2 | 3][] = [
+    ['2026-11-25', 'C11y', '09:00', 3],
+    ['2026-11-28', 'Read', '15:00', 2],
+    ['2026-12-01', 'Quoriam', '17:30', 1],
+    ['2026-12-04', 'C11y', '09:00', 3],
+    ['2026-12-08', 'Solo', '09:30', 3], // one rating: no row of its own, still counts for its window
+    ['2026-12-11', 'Read', '15:00', 2],
+    ['2026-12-14', 'Quoriam', '17:30', 1],
+    ['2026-12-17', 'C11y', '09:00', 2],
+  ];
+  const history = (list: typeof days) => ({
+    plans: list.map(([d, title, start]) => plan(d, [...prayers(d), done(d, title, start, 0, { isHighlight: true, activityId: title.toLowerCase() })])),
+    reflections: list.map(([d, , , r]) => rated(d, r)),
+  });
+
+  test('by activity and by prayer window, top 3 with 2 ratings or more; the best line and the two review sentences', () => {
+    const b = highlightBreakdown(history(days), today)!;
+    expect(b.activities.map((r) => [r.name, r.avg.toFixed(1), r.count])).toEqual([['C11y', '2.7', 3], ['Read', '2.0', 2], ['Quoriam', '1.0', 2]]);
+    expect(b.windows.map((r) => [r.name, r.avg.toFixed(1), r.count])).toEqual([['Fajr to Dhuhr', '2.8', 4], ['Asr to Maghrib', '2.0', 2], ['Maghrib to Isha', '1.0', 2]]);
+    expect(b.best).toBe('Best: C11y, and mornings before Dhuhr.');
+    expect(b.well).toBe('C11y went beyond plan 2 of 3 times. Mornings before Dhuhr went best (2.8 of 3).');
+    expect(b.change).toBe('Quoriam after Maghrib fell short twice. Try it before Dhuhr.');
+  });
+
+  test('hidden before 4 weeks of ratings or with fewer than 8; no worst sentence when nothing fell short', () => {
+    expect(highlightBreakdown(history(days.slice(1)), today)).toBeUndefined(); // 7 rated
+    expect(highlightBreakdown(history([['2026-11-28', 'C11y', '09:00', 3], ...days.slice(1)]), today)).toBeUndefined(); // oldest 28 Nov: 3 weeks
+    const kind = days.map(([d, t, at, r]): (typeof days)[number] => [d, t, at, r === 1 ? 2 : r]);
+    expect(highlightBreakdown(history(kind), today)!.change).toBeUndefined();
+  });
 });
