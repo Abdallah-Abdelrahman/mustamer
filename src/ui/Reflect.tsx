@@ -44,8 +44,8 @@ import {
 } from '../core/reflect';
 import type { BadgeAward } from '../core/repository';
 import { CELEBRATION_SOUND } from '../core/sounds';
-import { weeklyStats } from '../core/stats';
-import { KpiCard, loadKpis } from './Kpis';
+import { RATING_WORDS, weeklyStats } from '../core/stats';
+import { KpiCard, loadBreakdown, loadKpis } from './Kpis';
 import { repo } from './db';
 import { hhmm } from './fields';
 import { addMin, Btn, Chip, EmptyState, ErrorText, Group, Kicker, Row, Sheet, SlotPicker, Tag, TimeSheet } from './kit';
@@ -281,8 +281,8 @@ function SkippedStep({ draft, set }: StepProps) {
           {i.skipReason === 'other' && (
             <TextInput
               style={s.input}
-              defaultValue={i.skipNote}
-              onEndEditing={(e) => set(setReason(draft, i.id, 'other', e.nativeEvent.text))}
+              value={i.skipNote ?? ''}
+              onChangeText={(t) => set(setReason(draft, i.id, 'other', t))} // every change, so Back or Next keeps it
               placeholder="What happened?"
               placeholderTextColor={C.muted}
               accessibilityLabel={`Note for ${i.title}`}
@@ -328,9 +328,9 @@ function MoveStep({ draft, ctx, set }: StepProps) {
 }
 
 const RATINGS = [
-  { r: 1, word: 'Fell short', alpha: '59' }, // the picked circle fills gold at its strength: 35%, 65%, 100%
-  { r: 2, word: 'As planned', alpha: 'A6' },
-  { r: 3, word: 'Beyond it', alpha: '' },
+  { r: 1, word: RATING_WORDS[1], alpha: '59' }, // the picked circle fills gold at its strength: 35%, 65%, 100%
+  { r: 2, word: RATING_WORDS[2], alpha: 'A6' },
+  { r: 3, word: RATING_WORDS[3], alpha: '' },
 ] as const;
 
 // F27 RF-3 (Q90, Q91, Q95, Q95b): the done Highlight's card and its rating, three circles; then focus 1-5 and the
@@ -617,7 +617,7 @@ function TomorrowStep({ draft, ctx, set }: StepProps) {
 }
 
 // F31 RF-7: the most recent Sat-Fri week, or this week on Friday: the Week tab's KPI card, then what was not
-// done and why [S51, S53, D22, D35].
+// done and why, then what went well and what to change from the Highlight ratings (Q94 C) [S51, S53, D22, D35].
 function ReviewStep({ draft }: StepProps) {
   const ws = reviewWeekStart(draft.date);
   const fri = addDays(ws, 6);
@@ -625,13 +625,24 @@ function ReviewStep({ draft }: StepProps) {
   const plans = repo.plans(ws, fri).map((p) => (p.date === draft.date ? draft.plan : p));
   const st = weeklyStats({ weekStart: ws, until: fri, openDates: [], plans, qiyam: [], rest: new Set(repo.restDays()) });
   const reasons = Object.entries(st.skipsByReason).sort((a, b) => b[1] - a[1]);
+  const night = { plan: draft.plan, focus: draft.focus, highlightRating: draft.highlightRating };
+  const b = loadBreakdown(draft.date, night); // Q94 C: the same 4-week gate as F87
+  const parts = [
+    reasons.length > 0 && ['Not done, by reason', reasons.map(([r, n]) => `${cap(r)} ${n}`).join(' · ')],
+    b?.well && ['What went well', b.well],
+    b?.change && ['What to change', b.change],
+  ].filter((x): x is string[] => !!x);
   return (
     <>
-      <KpiCard k={loadKpis(ws, fri, [], { plan: draft.plan, focus: draft.focus })} ws={ws} today={today} closed />
-      {reasons.length > 0 && (
-        <View style={[s.card, { padding: 16 }]}>
-          <Kicker>Not done, by reason</Kicker>
-          <Text style={[s.body, { fontSize: 16 }]}>{reasons.map(([r, n]) => `${cap(r)} ${n}`).join(' · ')}</Text>
+      <KpiCard k={loadKpis(ws, fri, [], night)} ws={ws} today={today} closed />
+      {parts.length > 0 && (
+        <View style={[s.card, { padding: 16, gap: 6 }]}>
+          {parts.map(([title, text], n) => (
+            <View key={title} style={{ gap: 4, marginTop: n ? 8 : 0 }}>
+              <Kicker>{title}</Kicker>
+              <Text style={[s.body, { fontSize: 16 }]}>{text}</Text>
+            </View>
+          ))}
         </View>
       )}
     </>

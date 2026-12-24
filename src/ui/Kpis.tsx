@@ -6,7 +6,7 @@ import { systemClock } from '../adapters/systemClock';
 import { addDays, formatMin, pickerMonth, weekday, weekStart, WEEKDAYS, type PlanDate } from '../core/calendar';
 import type { DayPlan } from '../core/plan';
 import type { Reflection } from '../core/repository';
-import { dayDetail, weekKpis, yAxis, type KpiDay, type KpiId, type WeekKpis } from '../core/stats';
+import { dayDetail, highlightBreakdown, weekKpis, yAxis, type HighlightBreakdown, type KpiDay, type KpiId, type WeekKpis } from '../core/stats';
 import { repo } from './db';
 import { DAY_NAMES } from './fields';
 import { Kicker, Sheet, TAB_INSET } from './kit';
@@ -24,12 +24,19 @@ export const weekRange = (ws: PlanDate) => `${dayTitle(ws).replace(/ \w+$/, '')}
 // "This week", or "Week of 21 Nov" for an earlier one.
 export const weekName = (ws: PlanDate, today: PlanDate) => (ws === weekStart(today) ? 'This week' : `Week of ${dayTitle(ws).replace(/^\w+ /, '')}`);
 
-// The week's KPIs from storage; Reflect passes its night, not saved yet [D22].
-export function loadKpis(ws: PlanDate, until: PlanDate, openDates: PlanDate[], night?: { plan: DayPlan; focus?: Reflection['focus'] }): WeekKpis {
-  const plans = repo.plans(addDays(ws, -7), until).map((p) => (p.date === night?.plan.date ? night.plan : p));
-  const mine = night?.focus ? [{ planDate: night.plan.date, focus: night.focus, note: '', qiyamNothing: false, completedAt: new Date(0) }] : [];
-  return weekKpis({ weekStart: ws, until, openDates, plans, rest: new Set(repo.restDays()), reflections: [...repo.reflections(ws, until), ...mine] });
+type Night = { plan: DayPlan; focus?: Reflection['focus']; highlightRating?: Reflection['highlightRating'] };
+// Plans and reflections from storage; Reflect passes its night, not saved yet [D22].
+function history(from: PlanDate, until: PlanDate, night?: Night) {
+  const plans = repo.plans(from, until).map((p) => (p.date === night?.plan.date ? night.plan : p));
+  const mine = night?.focus ? [{ planDate: night.plan.date, focus: night.focus, highlightRating: night.highlightRating, note: '', qiyamNothing: false, completedAt: new Date(0) }] : [];
+  return { plans, reflections: [...repo.reflections(from, until), ...mine] };
 }
+// The week's KPIs, with last week's for the change (its Highlight ratings too, Q93).
+export function loadKpis(ws: PlanDate, until: PlanDate, openDates: PlanDate[], night?: Night): WeekKpis {
+  return weekKpis({ weekStart: ws, until, openDates, rest: new Set(repo.restDays()), ...history(addDays(ws, -7), until, night) });
+}
+// Q94: the Highlight ratings of the 4 weeks up to `until` (undefined until there are enough).
+export const loadBreakdown = (until: PlanDate, night?: Night): HighlightBreakdown | undefined => highlightBreakdown(history(addDays(until, -27), until, night), until);
 
 const peak = (days: KpiDay[], f: (d: KpiDay) => number) => Math.max(1, ...days.map(f));
 // D22 (F82): core's y axis, a label at each step and a gridline on every unit.
@@ -217,12 +224,12 @@ export function KpiScreen({ id, k, ws, today, back }: { id: KpiId; k: WeekKpis; 
   const worst = k.worstDay && d.find((x) => x.date === k.worstDay)!.tasks!;
   const chart = {
     highlight: {
-      title: 'Highlight rate',
-      heads: [[`${k.highlight.done} of ${k.highlight.days}`, 'days done']],
+      title: 'Highlight',
+      heads: [[`${k.highlight.done} of ${k.highlight.days}`, 'days done'], ...(k.highlight.avg ? [[`${k.highlight.avg.toFixed(1)} of 3`, 'avg rating']] : [])],
       series: [{ label: 'Done', values: d.map((x) => x.highlight), color: COLOR.highlight, shaded: true }],
       max: 1,
-      unit: 0.5,
-      label: (v: number) => (v === 1 ? 'yes' : v ? 'part' : 'no'),
+      unit: 1,
+      label: (v: number) => (v ? 'yes' : 'no'), // F82: yes or no, no partly [D21]
       yTitle: 'Done',
     },
     tasks: {
@@ -257,6 +264,7 @@ export function KpiScreen({ id, k, ws, today, back }: { id: KpiId; k: WeekKpis; 
   }[id];
   const day = focus === undefined ? undefined : d[focus];
   const detail = day && dayDetail(day, id, systemClock.timeZone);
+  const b = id === 'highlight' ? loadBreakdown(ws === weekStart(today) ? today : addDays(ws, 6)) : undefined;
   return (
     <ScrollView style={{ backgroundColor: C.bg }} contentContainerStyle={[s.screen, { paddingBottom: TAB_INSET }]}>
       <View>
@@ -276,6 +284,7 @@ export function KpiScreen({ id, k, ws, today, back }: { id: KpiId; k: WeekKpis; 
             </View>
           ))}
         </View>
+        {b?.best && <Text style={[s.body, { fontSize: 15 }]}>{b.best}</Text>}
         {id === 'tasks' && worst && (
           <Text style={[s.body, { fontSize: 15 }]}>
             {DAY_NAMES[weekday(k.worstDay!)]}: {worst.done} of {worst.planned} done, {worst.onTime} started on time.
@@ -297,8 +306,32 @@ export function KpiScreen({ id, k, ws, today, back }: { id: KpiId; k: WeekKpis; 
             )}
           </>
         )}
+        {b && <Breakdown b={b} />}
       </View>
     </ScrollView>
+  );
+}
+
+// F87 WK-6d (Q94 A): below the Highlight chart, the last 4 weeks' average rating by activity and by prayer window,
+// plain rows: name, the average in gold, the count. Core decides when it shows and which rows.
+function Breakdown({ b }: { b: HighlightBreakdown }) {
+  const group = (title: string, rows: HighlightBreakdown['activities']) => (
+    <>
+      <Kicker>{title}</Kicker>
+      {rows.map((r, n) => (
+        <View key={r.key} style={[s.row, { flexWrap: 'nowrap', gap: 10, paddingVertical: 10, borderTopWidth: n ? 1 : 0, borderTopColor: C.s2 }]}>
+          <Text style={[s.body, { fontSize: 16, flex: 1 }]}>{r.name}</Text>
+          <Text style={[s.body, { fontSize: 16, color: C.gold, fontWeight: '700' }]}>{r.avg.toFixed(1)}</Text>
+          <Text style={[s.body, { fontSize: 16, color: C.muted, minWidth: 28, textAlign: 'right' }]}>{`${r.count}x`}</Text>
+        </View>
+      ))}
+    </>
+  );
+  return (
+    <>
+      {b.activities.length > 0 && group('Last 4 weeks · by activity', b.activities)}
+      {b.windows.length > 0 && group('By time of day', b.windows)}
+    </>
   );
 }
 

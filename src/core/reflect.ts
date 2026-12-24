@@ -223,7 +223,9 @@ export function finishReflect(d: ReflectDraft, ctx: ReflectContext, repo: Reposi
   if (error) return error;
   const tomorrow = d.tomorrow!;
   // After midnight the untapped tasks are already missed; before it, missPending did it at start [D51].
-  const plan = ctx.now >= dayCutoff(d.date, ctx.timeZone) ? settle(d.plan, ctx.now, ctx.timeZone) : d.plan;
+  const settled = ctx.now >= dayCutoff(d.date, ctx.timeZone) ? settle(d.plan, ctx.now, ctx.timeZone) : d.plan;
+  // The "other" note goes into the draft on every change, so it is trimmed here, as the How note is [D20].
+  const plan = { ...settled, items: settled.items.map((i) => (i.skipNote === undefined ? i : { ...i, skipNote: i.skipNote.trim() })) };
   d.earlier.forEach((p) => repo.savePlan(p));
   repo.savePlan(plan);
   repo.saveQiyam(d.date, d.qiyam);
