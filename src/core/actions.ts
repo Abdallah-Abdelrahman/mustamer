@@ -106,6 +106,7 @@ export function correct(
 ): DayPlan | string {
   const item = plan.items.find((i) => i.id === itemId);
   if (!item) return 'Task not found.';
+  if (item.isHighlight && fix.outcome === 'partly') return 'Your Highlight is done or skipped, never partly.'; // D27, Q90
   const next = { ...item, ...fix };
   if (next.actualStart && next.actualEnd && next.actualEnd < next.actualStart) return 'End must be after start.';
   return update(plan, itemId, () => next);

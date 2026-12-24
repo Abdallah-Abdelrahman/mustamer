@@ -31,6 +31,7 @@ import {
   runningOf,
   setEnd,
   setFocus,
+  setNote,
   setHighlightRating,
   setReason,
   SKIP_REASONS,
@@ -163,6 +164,7 @@ export default function Reflect({ onClose }: { onClose: () => void }) {
 
 type StepProps = { draft: ReflectDraft; ctx: ReflectContext; set: (r: ReflectDraft | string) => void };
 
+// F25-F33: the Reflect step router, one screen per core step [D21].
 function Step(p: StepProps) {
   switch (p.draft.step) {
     case 'running':
@@ -334,7 +336,6 @@ const RATINGS = [
 // F27 RF-3 (Q90, Q91, Q95, Q95b): the done Highlight's card and its rating, three circles; then focus 1-5 and the
 // optional note (F28 merged in). With no done Highlight, only the focus and the note [D21, D27].
 function HowStep({ draft, set }: StepProps) {
-  const [note, setNote] = useState(draft.note);
   const h = highlightDone(draft) ? highlightOf(draft.plan)! : undefined;
   const actual = h?.actualStart && h.actualEnd;
   const [from, to] = actual ? [h.actualStart!, h.actualEnd!] : [h?.plannedStart, h?.plannedEnd];
@@ -379,7 +380,7 @@ function HowStep({ draft, set }: StepProps) {
             key={f}
             accessibilityRole="button"
             accessibilityState={{ selected: draft.focus === f }}
-            onPress={() => set(setFocus(draft, f, note))}
+            onPress={() => set(setFocus(draft, f))}
             style={{ width: 52, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center', backgroundColor: draft.focus === f ? C.purple : C.s2 }}
           >
             <Text style={{ color: draft.focus === f ? '#ffffff' : C.muted, fontSize: 18, fontWeight: '700' }}>{f}</Text>
@@ -392,9 +393,8 @@ function HowStep({ draft, set }: StepProps) {
       </View>
       <TextInput
         style={[s.input, { backgroundColor: C.s1 }]}
-        value={note}
-        onChangeText={setNote}
-        onEndEditing={() => draft.focus && set(setFocus(draft, draft.focus, note))}
+        value={draft.note}
+        onChangeText={(t) => set(setNote(draft, t))}
         placeholder="One line about today (optional)"
         placeholderTextColor={C.muted}
         accessibilityLabel="Note"
