@@ -145,7 +145,9 @@ export function moveCopy(d: ReflectDraft, ctx: ReflectContext, repo: Repository,
 
 // Step 3, F27 (Q91, Q95): how the done Highlight went, 1 Fell short, 2 As planned, 3 Beyond it; then focus.
 export const setHighlightRating = (d: ReflectDraft, highlightRating: HighlightRating): ReflectDraft => ({ ...d, highlightRating });
-export const setFocus = (d: ReflectDraft, focus: 1 | 2 | 3 | 4 | 5, note = ''): ReflectDraft => ({ ...d, focus, note: note.trim() });
+export const setFocus = (d: ReflectDraft, focus: 1 | 2 | 3 | 4 | 5): ReflectDraft => ({ ...d, focus });
+// Q92: the note goes into the draft on every change, so Back and Next keep it; trimmed when saved.
+export const setNote = (d: ReflectDraft, note: string): ReflectDraft => ({ ...d, note });
 
 // Step 5: Qiyam of the date being reflected on, recorded, never planned [D59]
 export function addQiyam(d: ReflectDraft, fields: { title: string; activityId?: string; minutes?: number }): ReflectDraft | string {
@@ -225,7 +227,7 @@ export function finishReflect(d: ReflectDraft, ctx: ReflectContext, repo: Reposi
   d.earlier.forEach((p) => repo.savePlan(p));
   repo.savePlan(plan);
   repo.saveQiyam(d.date, d.qiyam);
-  repo.saveReflection({ planDate: d.date, focus: d.focus!, ...(highlightDone(d) && { highlightRating: d.highlightRating }), note: d.note, qiyamNothing: d.qiyamNothing, completedAt: ctx.now });
+  repo.saveReflection({ planDate: d.date, focus: d.focus!, ...(highlightDone(d) && { highlightRating: d.highlightRating }), note: d.note.trim(), qiyamNothing: d.qiyamNothing, completedAt: ctx.now });
   repo.savePlan(tomorrow);
   if (d.step === 'review') repo.saveReview(d.date);
   const celebrations = ports.newBadges();

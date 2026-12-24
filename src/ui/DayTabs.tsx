@@ -97,7 +97,7 @@ function FixSheet({ day, item, close, onSkipped }: { day: Day; item: PlanItem; c
       <ErrorText>{error}</ErrorText>
       <Kicker>Outcome</Kicker>
       <View style={s.row}>
-        {(['done', 'partly', 'skipped'] as const).map((o) => (
+        {(item.isHighlight ? (['done', 'skipped'] as const) : (['done', 'partly', 'skipped'] as const)).map((o) => ( // D27: no partly for the Highlight
           <Chip key={o} label={cap(o)} on={outcome === o} onPress={() => setOutcome(o)} />
         ))}
       </View>

@@ -1,7 +1,7 @@
 import { atLocal, isFinal } from './calendar';
 import { seedLibrary } from './library';
 import type { DayPlan, PlanItem } from './plan';
-import { changeTomorrowHighlight, finishReflect, historyNeedsPage, next, reflectBar, runningOf, setEnd, qiyamNothing, moveCopy, prev, setFocus, setHighlightRating, toExplain, setReason, startReflect, toggleMove, type ReflectContext, type ReflectDraft } from './reflect';
+import { changeTomorrowHighlight, finishReflect, historyNeedsPage, next, reflectBar, runningOf, setEnd, qiyamNothing, moveCopy, prev, setFocus, setNote, setHighlightRating, toExplain, setReason, startReflect, toggleMove, type ReflectContext, type ReflectDraft } from './reflect';
 import { createRepository, memoryRows } from './repository';
 
 const tz = 'Africa/Cairo';
@@ -180,7 +180,7 @@ test('Back returns to the previous step with the draft kept, tomorrow\'s Highlig
   expect(prev(d, ctx, repo)).toBe('This is the first step.');
   d = ok(next(setReason(d, 'read', 'tired'), ctx, repo));
   d = ok(next(d, ctx, repo)); // move: left
-  d = ok(next(setFocus(d, 4, 'calm'), ctx, repo));
+  d = ok(next(setNote(setFocus(d, 4), 'calm'), ctx, repo));
   d = ok(next(qiyamNothing(d), ctx, repo));
   d = ok(changeTomorrowHighlight(d, ctx, d.tomorrow!, { title: 'Ship', slot: { start: at(sat, '09:00'), end: at(sat, '10:00') } }));
   d = ok(prev(d, ctx, repo));
@@ -191,4 +191,18 @@ test('Back returns to the previous step with the draft kept, tomorrow\'s Highlig
   expect([d.step, d.focus, d.note]).toEqual(['qiyam', 4, 'calm']);
   d = ok(next(d, ctx, repo));
   expect(d.tomorrow!.items.filter((i) => i.isHighlight).map((i) => i.title)).toEqual(['Ship']); // not rebuilt
+});
+
+test('a note typed on the How step, before any focus, is kept through Back and Next and saved trimmed [Q92]', () => {
+  const repo = createRepository(memoryRows());
+  repo.savePlan({ date: fri, status: 'built', droppedEntryIds: [], items: [item('read', '09:00')] });
+  const ctx: ReflectContext = { now: at(fri, '21:30'), timeZone: tz, lib: seedLibrary(), prayersOf: t, weeklyReviewDay: 'thu', firstDay: fri };
+  let d: ReflectDraft = ok(next(setReason(ok(startReflect(repo, ctx)), 'read', 'tired'), ctx, repo));
+  d = ok(next(d, ctx, repo)); // move: left
+  d = setNote(d, 'Calm day ');
+  d = ok(next(ok(prev(d, ctx, repo)), ctx, repo));
+  expect([d.step, d.note]).toEqual(['how', 'Calm day ']);
+  d = ok(next(qiyamNothing(ok(next(setFocus(d, 4), ctx, repo))), ctx, repo));
+  d = ok(finishReflect(d, ctx, repo, { newBadges: () => [], refresh: () => {} }));
+  expect(repo.reflections(fri, fri).map((r) => r.note)).toEqual(['Calm day']);
 });
