@@ -5,7 +5,10 @@ import type { Location, PrayerMethod } from './prayer';
 
 // Data model from the spec that earlier modules don't define yet.
 export type QiyamEntry = { id: string; planDate: PlanDate; activityId?: string; title: string; minutes?: number }; // [D59]
-export type Reflection = { planDate: PlanDate; focus: 1 | 2 | 3 | 4 | 5; note: string; qiyamNothing: boolean; completedAt: Date };
+// D27 (F27, Q91): how the done Highlight went: 1 Fell short, 2 As planned, 3 Beyond it.
+export type HighlightRating = 1 | 2 | 3;
+// highlightRating: set when that day's Highlight was done, required then [D21, D27].
+export type Reflection = { planDate: PlanDate; focus: 1 | 2 | 3 | 4 | 5; highlightRating?: HighlightRating; note: string; qiyamNothing: boolean; completedAt: Date };
 export type BadgeAward = { badgeId: string; earnedOn: PlanDate; celebratedAt?: Date };
 export type Sound = { id: string; kind: 'builtin' | 'imported'; name: string; file: string; durationSec: number };
 export type Settings = {

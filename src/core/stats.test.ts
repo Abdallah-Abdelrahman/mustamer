@@ -36,7 +36,7 @@ const reflection = (d: string, focus: Reflection['focus']): Reflection => ({ pla
 const input = (fields: Partial<KpiInput>): KpiInput => ({ weekStart: ws, until: day(6), openDates: [], plans: [], rest: new Set(), reflections: [], ...fields });
 
 describe('weekly KPIs [D22]', () => {
-  // Sat: Highlight done, a task 6 min late. Sun: rest. Mon: Highlight partly, a task skipped. Tue: open (today).
+  // Sat: Highlight done, a task 6 min late. Sun: rest. Mon: an old partly Highlight (reads as not done, Q90), a task skipped. Tue: open (today).
   const plans = [
     plan(day(0), [done(day(0), 'Write', '09:00', 0, { isHighlight: true }), done(day(0), 'Read', '11:00', 6), fajr(day(0), 3)]),
     plan(day(1), [done(day(1), 'Gym', '10:00'), fajr(day(1), 0)]),
@@ -45,8 +45,8 @@ describe('weekly KPIs [D22]', () => {
   ];
   const k = weekKpis(input({ until: day(3), openDates: [day(3)], plans, rest: new Set([day(1)]), reflections: [reflection(day(0), 4), reflection(day(2), 3)] }));
 
-  test('Highlight rate: done 1, partly 0.5; a rest day and an open day are gaps, not 0', () => {
-    expect(k.days.map((d) => d.highlight)).toEqual([1, null, 0.5, null, null, null, null]);
+  test('Highlight rate: done 1, an old partly 0; a rest day and an open day are gaps, not 0', () => {
+    expect(k.days.map((d) => d.highlight)).toEqual([1, null, 0, null, null, null, null]);
     expect(k.highlight).toMatchObject({ done: 1, days: 2 });
   });
 
@@ -105,7 +105,7 @@ describe('weekly KPIs [D22]', () => {
     expect(rows(3, 'prayers')!.rows).toEqual([{ title: 'Fajr', text: '05:00 · started 05:06, 6min late' }]);
     expect(rows(1, 'prayers')!.rows).toEqual([]); // rest day, prayed on time
     expect(rows(0, 'hours')!.rows[0]).toEqual({ title: 'Fajr', text: '05:00 · 1h of 1h' });
-    expect(rows(2, 'highlight')).toEqual({ value: 'partly', rows: [{ title: 'Write', text: '09:00 · partly' }] });
+    expect(rows(2, 'highlight')).toEqual({ value: 'not done', rows: [{ title: 'Write', text: '09:00 · not done' }] });
     expect(rows(1, 'tasks')).toBeUndefined(); // a rest day is a gap
   });
 

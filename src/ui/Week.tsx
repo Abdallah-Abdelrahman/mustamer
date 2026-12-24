@@ -80,15 +80,13 @@ const Dots = ({ n }: { n: number }) => (
   </View>
 );
 
-// Done, partly, not done or rest day, from the night's Highlight.
+// F34 WK-1: done, not done or rest day, from the night's Highlight. An old partly Highlight reads as not done (Q90).
 const result = (n: Pick<Night, 'rest' | 'highlight'>) =>
   n.rest
     ? { Icon: Moon, color: C.muted, label: 'Rest day' }
     : n.highlight?.outcome === 'done'
       ? { Icon: Check, color: C.green, label: 'Done' }
-      : n.highlight?.outcome === 'partly'
-        ? { Icon: AlarmClock, color: C.orange, label: 'Partly' }
-        : { Icon: X, color: C.red, label: 'Not done' };
+      : { Icon: X, color: C.red, label: 'Not done' };
 
 // F34 WK-1: result icon, day and date, the note (or the Highlight), focus dots, chevron.
 function NightRow({ n, onPress }: { n: Night; onPress: () => void }) {
