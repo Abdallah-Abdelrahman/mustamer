@@ -75,7 +75,7 @@ export function weeklyStats(s: StatsInput): WeeklyStats {
 export type Count = { planned: number; done: number; onTime: number };
 export type KpiDay = {
   date: PlanDate;
-  highlight: number | null; // 1 done, 0.5 partly, 0 not
+  highlight: number | null; // 1 done, 0 not (Q90: no partly)
   tasks: Count | null;
   prayers: Count | null;
   hours: { plannedMin: number; doneMin: number } | null;
@@ -108,7 +108,7 @@ const isPrayer = (i: PlanItem) => !!i.activityId?.startsWith('prayer-');
 // One "on time" rule for the charts and the tapped-day list: done with no recorded start is not on time.
 const onTime = (i: PlanItem) => i.outcome === 'done' && (lateMin(i) ?? Infinity) <= ON_TIME_MIN;
 const count = (items: PlanItem[]): Count => ({ planned: items.length, done: items.filter((i) => i.outcome === 'done').length, onTime: items.filter(onTime).length });
-const HIGHLIGHT: Partial<Record<Outcome, number>> = { done: 1, partly: 0.5 };
+const HIGHLIGHT: Partial<Record<Outcome, number>> = { done: 1 }; // Q90: a Highlight has no partly; an old one reads as not done
 
 function kpiDay(s: KpiInput, date: PlanDate): KpiDay {
   const plan = s.plans.find((p) => p.date === date);
@@ -178,7 +178,7 @@ export function yAxis(peak: number): { step: number; top: number } {
 export type KpiId = 'highlight' | 'tasks' | 'prayers' | 'hours';
 const cap = (w: string) => w[0].toUpperCase() + w.slice(1);
 const doneLate = (i: PlanItem) => i.outcome === 'done' && !onTime(i);
-const RESULT: Partial<Record<Outcome, string>> = { done: 'done', partly: 'partly' };
+const RESULT: Partial<Record<Outcome, string>> = { done: 'done' };
 export function dayDetail(d: KpiDay, id: KpiId, timeZone: string): { value: string; rows: { title: string; text: string }[] } | undefined {
   const at = (i: PlanItem) => localTime(i.plannedStart!, timeZone);
   const row = (i: PlanItem, what: string) => ({ title: i.title, text: `${at(i)} · ${what}` });

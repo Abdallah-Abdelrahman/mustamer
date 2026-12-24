@@ -1,4 +1,4 @@
-import { applyEvent, dueState, isDue, markBefore, missPending, settle } from './actions';
+import { applyEvent, correct, dueState, isDue, markBefore, missPending, settle } from './actions';
 import { atLocal } from './calendar';
 import type { DayPlan, PlanItem } from './plan';
 
@@ -71,4 +71,11 @@ describe('missed at midnight', () => {
   test('Reflect finished before midnight misses the tasks still untapped', () => {
     expect(outcomes(missPending(started))).toEqual({ read: 'missed', gym: 'pending', late: 'missed' });
   });
+});
+
+test('the fix sheet never sets a Highlight to partly; a task can be [D27, Q90]', () => {
+  const p: DayPlan = { ...plan, items: [{ ...item('write', '10:00', '11:00'), isHighlight: true }, item('read', '09:00', '09:30')] };
+  expect(correct(p, 'write', { outcome: 'partly' })).toBe('Your Highlight is done or skipped, never partly.');
+  expect(outcomes(correct(p, 'write', { outcome: 'done' }) as DayPlan).write).toBe('done');
+  expect(outcomes(correct(p, 'read', { outcome: 'partly' }) as DayPlan).read).toBe('partly');
 });

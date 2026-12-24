@@ -1,5 +1,5 @@
 import { setAudioModeAsync } from 'expo-audio';
-import { Check, CircleCheck, Moon, X } from 'lucide-react-native';
+import { Check, ChevronLeft, CircleCheck, Moon, Star, X } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { Animated, Pressable, ScrollView, Text, TextInput, useWindowDimensions, Vibration, View } from 'react-native';
 import { refresh } from '../adapters/refresh';
@@ -17,18 +17,22 @@ import {
   changeTomorrowHighlight,
   finishReflect,
   firstDay,
+  highlightDone,
+  isFirst,
   isLast,
   movable,
   next,
   pickTomorrowHighlight,
   qiyamNothing,
-  rateHighlight,
+  prev,
   removeQiyam,
   reviewWeekStart,
   runningBefore,
   runningOf,
   setEnd,
   setFocus,
+  setNote,
+  setHighlightRating,
   setReason,
   SKIP_REASONS,
   startReflect,
@@ -75,13 +79,12 @@ export function pastCelebrations(): BadgeAward[] {
   return toCelebrate().filter((a) => a.earnedOn < current);
 }
 
-const STEPS = ['skipped', 'move', 'highlight', 'focus', 'qiyam', 'tomorrow', 'review'];
+const STEPS = ['skipped', 'move', 'how', 'qiyam', 'tomorrow', 'review']; // the stepper's 6 bars
 const TITLES: Record<string, string> = {
   running: 'Still running',
   skipped: 'What slipped?',
   move: 'Move to tomorrow?',
-  highlight: 'Did you do it?',
-  focus: 'How was your focus?',
+  how: 'How did it go?',
   qiyam: 'Qiyam last night',
   tomorrow: "Tomorrow's Highlight",
   review: 'Your week',
@@ -145,11 +148,15 @@ export default function Reflect({ onClose }: { onClose: () => void }) {
       </ScrollView>
       <View style={{ paddingHorizontal: 16, paddingBottom: 40, gap: 8 }}>
         <ErrorText>{error}</ErrorText>
-        {isLast(draft, ctx) ? (
-          <Btn title="Finish" kind="purple" onPress={finish} />
-        ) : (
-          <Btn title={draft.step === 'running' ? 'Looks right' : 'Next'} kind="purple" onPress={() => go(next(draft, ctx, repo))} />
-        )}
+        {/* Q92: after the first step, Back (about a third) sits left of Next or Finish; the draft is kept. */}
+        <View style={{ flexDirection: 'row', gap: 10 }}>
+          {!isFirst(draft, ctx) && <Btn title="Back" icon={ChevronLeft} onPress={() => go(prev(draft, ctx, repo))} style={{ flex: 1 }} />}
+          {isLast(draft, ctx) ? (
+            <Btn title="Finish" kind="purple" onPress={finish} style={{ flex: 2 }} />
+          ) : (
+            <Btn title={draft.step === 'running' ? 'Looks right' : 'Next'} kind="purple" onPress={() => go(next(draft, ctx, repo))} style={{ flex: 2 }} />
+          )}
+        </View>
       </View>
     </View>
   );
@@ -157,6 +164,7 @@ export default function Reflect({ onClose }: { onClose: () => void }) {
 
 type StepProps = { draft: ReflectDraft; ctx: ReflectContext; set: (r: ReflectDraft | string) => void };
 
+// F25-F33: the Reflect step router, one screen per core step [D21].
 function Step(p: StepProps) {
   switch (p.draft.step) {
     case 'running':
@@ -165,10 +173,8 @@ function Step(p: StepProps) {
       return <SkippedStep {...p} />;
     case 'move':
       return <MoveStep {...p} />;
-    case 'highlight':
-      return <HighlightStep {...p} />;
-    case 'focus':
-      return <FocusStep {...p} />;
+    case 'how':
+      return <HowStep {...p} />;
     case 'qiyam':
       return <QiyamStep {...p} />;
     case 'tomorrow':
@@ -248,16 +254,23 @@ export function StillRunningSheet({ close }: { close: () => void }) {
 }
 
 // F25 RF-1, F60 RF-1b: a one-tap reason for each, "other" with a note [D20, D51]. Always shown, empty when nothing slipped.
+// Q89: a Highlight never started is here too, starred, and needs a reason like any task [D21].
 function SkippedStep({ draft, set }: StepProps) {
   return (
     <>
       {!toExplain(draft).length && (
-        <EmptyState icon={CircleCheck} color={C.purple} title="Nothing slipped today" body="Every task was started or done. Next, rate your Highlight." />
+        <EmptyState icon={CircleCheck} color={C.purple} title="Nothing slipped today" body="Every task, your Highlight too, was started or done." />
       )}
       {toExplain(draft).map((i) => (
         <View key={i.id} style={[s.card, { gap: 10 }]}>
-          <View style={[s.row, { justifyContent: 'space-between' }]}>
-            <Text style={[s.headline, { fontSize: 15 }]}>{i.title}</Text>
+          <View style={[s.row, { justifyContent: 'space-between', flexWrap: 'nowrap' }]}>
+            <View style={{ flex: 1, gap: 2 }}>
+              <View style={[s.row, { gap: 6 }]}>
+                {i.isHighlight && <Star size={16} color={C.gold} />}
+                <Text style={[s.headline, { fontSize: 15, flexShrink: 1 }]}>{i.title}</Text>
+              </View>
+              {i.isHighlight && !i.actualStart && <Text style={s.caption}>Your Highlight · never started</Text>}
+            </View>
             <Tag kind={i.outcome === 'missed' ? 'missed' : 'skipped'} label={cap(i.outcome)} />
           </View>
           <View style={s.row}>
@@ -314,41 +327,60 @@ function MoveStep({ draft, ctx, set }: StepProps) {
   );
 }
 
-// F27 RF-3: a big three-way answer; only "Yes" counts for the streak [D27].
-function HighlightStep({ draft, set }: StepProps) {
-  const h = highlightOf(draft.plan)!;
-  const answer = { done: 'yes', partly: 'partly', skipped: 'no' }[h.outcome as string];
-  return (
-    <>
-      <HighlightCard item={h} />
-      {(['yes', 'partly', 'no'] as const).map((a) => (
-        <Pressable
-          key={a}
-          accessibilityRole="button"
-          accessibilityState={{ selected: answer === a }}
-          onPress={() => set(rateHighlight(draft, a))}
-          style={{ backgroundColor: C.s2, borderRadius: R.button, paddingVertical: 14, alignItems: 'center', flexDirection: 'row', justifyContent: 'center', gap: 6, borderWidth: 1.5, borderColor: answer === a ? C.green : C.s2 }}
-        >
-          {answer === a && <Check size={16} color={C.text} />}
-          <Text style={[s.headline, { fontSize: 15 }]}>{cap(a)}</Text>
-        </Pressable>
-      ))}
-    </>
-  );
-}
+const RATINGS = [
+  { r: 1, word: 'Fell short', alpha: '59' }, // the picked circle fills gold at its strength: 35%, 65%, 100%
+  { r: 2, word: 'As planned', alpha: 'A6' },
+  { r: 3, word: 'Beyond it', alpha: '' },
+] as const;
 
-// F28 RF-4: focus 1-5 as big circles and an optional one-line note.
-function FocusStep({ draft, set }: StepProps) {
-  const [note, setNote] = useState(draft.note);
+// F27 RF-3 (Q90, Q91, Q95, Q95b): the done Highlight's card and its rating, three circles; then focus 1-5 and the
+// optional note (F28 merged in). With no done Highlight, only the focus and the note [D21, D27].
+function HowStep({ draft, set }: StepProps) {
+  const h = highlightDone(draft) ? highlightOf(draft.plan)! : undefined;
+  const actual = h?.actualStart && h.actualEnd;
+  const [from, to] = actual ? [h.actualStart!, h.actualEnd!] : [h?.plannedStart, h?.plannedEnd];
   return (
     <>
+      {h && (
+        <>
+          <View style={[s.card, { borderWidth: 1, borderColor: C.gold, backgroundColor: C.gold_dim, gap: 4 }]}>
+            <View style={[s.row, { gap: 6 }]}>
+              <Star size={14} color={C.gold} />
+              <Text style={[s.kicker, { color: C.gold }]}>Highlight · done</Text>
+            </View>
+            <Text style={[s.section, { fontSize: 18 }]}>{h.title}</Text>
+            {from && to && (
+              <Text style={s.caption}>
+                {hhmm(from)} to {hhmm(to)}
+                {actual ? ` · took ${formatMin(Math.round((+to - +from) / 60_000))}` : ''}
+              </Text>
+            )}
+          </View>
+          <Text style={[s.headline, { fontSize: 16 }]}>How did your Highlight go?</Text>
+          <View style={[s.row, { justifyContent: 'space-around' }]}>
+            {RATINGS.map(({ r, word, alpha }) => {
+              const on = draft.highlightRating === r;
+              return (
+                <Pressable key={r} accessibilityRole="button" accessibilityLabel={word} accessibilityState={{ selected: on }} onPress={() => set(setHighlightRating(draft, r))} style={{ alignItems: 'center', gap: 6 }}>
+                  <View style={{ width: 52, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? `${C.gold}${alpha}` : C.s2 }}>
+                    {on && <View style={{ position: 'absolute', top: -4, left: -4, right: -4, bottom: -4, borderRadius: 30, borderWidth: 2, borderColor: C.text }} />}
+                    <Text style={{ color: on ? C.bg : C.muted, fontSize: 18, fontWeight: '700' }}>{r}</Text>
+                  </View>
+                  <Text style={[s.caption, on && { color: C.text }]}>{word}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </>
+      )}
+      <Text style={[s.headline, { fontSize: 16 }]}>How was your focus today?</Text>
       <View style={[s.row, { justifyContent: 'space-between' }]}>
         {([1, 2, 3, 4, 5] as const).map((f) => (
           <Pressable
             key={f}
             accessibilityRole="button"
             accessibilityState={{ selected: draft.focus === f }}
-            onPress={() => set(setFocus(draft, f, note))}
+            onPress={() => set(setFocus(draft, f))}
             style={{ width: 52, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center', backgroundColor: draft.focus === f ? C.purple : C.s2 }}
           >
             <Text style={{ color: draft.focus === f ? '#ffffff' : C.muted, fontSize: 18, fontWeight: '700' }}>{f}</Text>
@@ -361,9 +393,8 @@ function FocusStep({ draft, set }: StepProps) {
       </View>
       <TextInput
         style={[s.input, { backgroundColor: C.s1 }]}
-        value={note}
-        onChangeText={setNote}
-        onEndEditing={() => draft.focus && set(setFocus(draft, draft.focus, note))}
+        value={draft.note}
+        onChangeText={(t) => set(setNote(draft, t))}
         placeholder="One line about today (optional)"
         placeholderTextColor={C.muted}
         accessibilityLabel="Note"

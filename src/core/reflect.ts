@@ -3,12 +3,13 @@ import { addDays, atLocal, dayCutoff, localDate, reflectDate, weekday, weekStart
 import type { Library } from './library';
 import { buildPlan, HIGHLIGHT_TIME_ERROR, highlightOf, highlightTimeError, newItem, plannedOf, setHighlight, templateCopyFor, type DayPlan, type HighlightPick, type PlanContext, type Slot } from './plan';
 import type { AroundPrayer, PrayerTimes } from './prayer';
-import type { BadgeAward, QiyamEntry, Repository } from './repository';
+import type { BadgeAward, HighlightRating, QiyamEntry, Repository } from './repository';
 
 // Story 46 order [D21]. Steps with nothing to show are passed over; 'skipped' always shows (F60 when empty).
 // 'running' comes first when a started task never got a Done [D50, F66].
-export type ReflectStep = 'running' | 'skipped' | 'move' | 'highlight' | 'focus' | 'qiyam' | 'tomorrow' | 'review' | 'celebrate' | 'done';
-const INPUT_STEPS: ReflectStep[] = ['running', 'skipped', 'move', 'highlight', 'focus', 'qiyam', 'tomorrow', 'review'];
+// 'how' (F27, Q90): the Highlight rating, when it was done, and focus with the note, in one step [D21, D27].
+export type ReflectStep = 'running' | 'skipped' | 'move' | 'how' | 'qiyam' | 'tomorrow' | 'review' | 'celebrate' | 'done';
+const INPUT_STEPS: ReflectStep[] = ['running', 'skipped', 'move', 'how', 'qiyam', 'tomorrow', 'review'];
 
 export const SKIP_REASONS = ['tired', 'interrupted', 'overplanned', 'forgot', 'other'] as const; // [D20]
 export type SkipReason = (typeof SKIP_REASONS)[number];
@@ -32,10 +33,12 @@ export type ReflectDraft = {
   moveIds: string[];
   mergeIds: string[]; // moves where "Merge into <Weekday> HH:MM" was chosen; applied when tomorrow is built [D20]
   focus?: 1 | 2 | 3 | 4 | 5;
+  highlightRating?: HighlightRating; // asked only when the Highlight is done [D27]
   note: string;
   qiyam: QiyamEntry[];
   qiyamNothing: boolean;
   tomorrow?: DayPlan; // built when the tomorrow step opens, so its Highlight can be one of its tasks
+  tomorrowFor?: string; // the moves it was built with: Back and Next keep it (and its Highlight) unless they changed
   heldHighlight?: string; // a named Highlight not saved yet: no slot, or its overlap warning is still open
   celebrations: BadgeAward[];
 };
@@ -44,25 +47,26 @@ const fajrOf = (ctx: ReflectContext) => (d: PlanDate) => ctx.prayersOf(d).fajr;
 const planCtx = (ctx: ReflectContext, date: PlanDate): PlanContext => ({ date, lib: ctx.lib, prayers: ctx.prayersOf(date), timeZone: ctx.timeZone });
 const tomorrowOf = (d: ReflectDraft) => addDays(d.date, 1);
 
-// The Highlight is answered in its own step, not here.
-export const toExplain = (d: ReflectDraft) =>
-  d.plan.items.filter((i) => !i.isHighlight && (i.outcome === 'skipped' || i.outcome === 'missed'));
+// D21, Q89 (F25): the Highlight is inferred, never asked. Never started, it is missed and explained here like any task.
+export const toExplain = (d: ReflectDraft) => d.plan.items.filter((i) => i.outcome === 'skipped' || i.outcome === 'missed');
+// Started means done (Still running closes it first), so only a done Highlight is rated [D27, F27].
+export const highlightDone = (d: ReflectDraft) => highlightOf(d.plan)?.outcome === 'done';
 export const movable = (d: ReflectDraft) => d.plan.items.filter((i) => ['skipped', 'missed', 'partly'].includes(i.outcome));
 
 const applies = (d: ReflectDraft, ctx: ReflectContext, s: ReflectStep) =>
   s === 'running' ? runningOf(d).length > 0
   : s === 'move' ? movable(d).length > 0
-  : s === 'highlight' ? !!highlightOf(d.plan)
   : s === 'review' ? weekday(d.date) === ctx.weeklyReviewDay && reviewCounts(d.date, ctx.firstDay)
   : true;
 
 const steps = (d: ReflectDraft, ctx: ReflectContext) => INPUT_STEPS.filter((s) => applies(d, ctx, s));
 
 function enter(d: ReflectDraft, ctx: ReflectContext, step: ReflectStep, repo: Repository): ReflectDraft {
-  if (step !== 'tomorrow') return { ...d, step };
+  const moves = JSON.stringify([d.moveIds, d.mergeIds]);
+  if (step !== 'tomorrow' || (d.tomorrow && d.tomorrowFor === moves)) return { ...d, step };
   const moved = d.plan.items.filter((i) => d.moveIds.includes(i.id));
   const tomorrow = buildPlan(repo.plan(tomorrowOf(d)), planCtx(ctx, tomorrowOf(d)), moved, undefined, d.mergeIds) as DayPlan; // no Highlight yet: never an error
-  return { ...d, step, tomorrow };
+  return { ...d, step, tomorrow, tomorrowFor: moves };
 }
 
 // A Reflect before Fajr counts for the day before [D54]. Untapped tasks are missed now, so I can explain and move them [D51].
@@ -80,13 +84,14 @@ export function startReflect(repo: Repository, ctx: ReflectContext): ReflectDraf
 }
 
 export const isLast = (d: ReflectDraft, ctx: ReflectContext) => steps(d, ctx).at(-1) === d.step;
+export const isFirst = (d: ReflectDraft, ctx: ReflectContext) => steps(d, ctx)[0] === d.step;
 
 function stepError(d: ReflectDraft): string | null {
   if (d.step === 'running' && runningOf(d).some((i) => d.ends[i.id] < i.actualStart!)) return 'An end must be after its start.';
   if (d.step === 'skipped' && toExplain(d).some((i) => !i.skipReason)) return 'Give each skipped or missed task a reason.';
-  if (d.step === 'highlight' && ['pending', 'missed'].includes(highlightOf(d.plan)!.outcome)) return 'Did you do your Highlight?';
+  if (d.step === 'how' && highlightDone(d) && !d.highlightRating) return 'How did your Highlight go?';
   if (d.step === 'tomorrow' && d.heldHighlight) return HIGHLIGHT_TIME_ERROR;
-  if (d.step === 'focus' && !d.focus) return 'Rate your focus from 1 to 5.';
+  if (d.step === 'how' && !d.focus) return 'Rate your focus from 1 to 5.';
   if (d.step === 'qiyam' && !d.qiyam.length && !d.qiyamNothing) return 'Add what you did, or tap "nothing happened".';
   return null;
 }
@@ -99,6 +104,13 @@ export function next(d: ReflectDraft, ctx: ReflectContext, repo: Repository): Re
   // "Looks right" closes every unclosed task with its end [F66].
   const closed = d.step === 'running' ? { ...d, plan: closeRunning(d.plan, d.ends), earlier: d.earlier.map((p) => closeRunning(p, d.ends)) } : d;
   return after ? enter(closed, ctx, after, repo) : 'This is the last step: finish Reflect.';
+}
+
+// Q92 (every Reflect frame): Back returns to the previous step that applies, with the draft kept as it is.
+export function prev(d: ReflectDraft, ctx: ReflectContext, repo: Repository): ReflectDraft | string {
+  const all = steps(d, ctx);
+  const before = all[all.indexOf(d.step) - 1];
+  return before ? enter(d, ctx, before, repo) : 'This is the first step.';
 }
 
 // Plans before `date` with a task started and never closed: in Reflect, and on app open if Reflect hasn't run [D50].
@@ -131,12 +143,11 @@ export function moveCopy(d: ReflectDraft, ctx: ReflectContext, repo: Repository,
   return taken ? undefined : templateCopyFor(repo.plan(tomorrowOf(d)), activityId, planCtx(ctx, tomorrowOf(d)));
 }
 
-// Step 3: yes / partly / no writes the Highlight's outcome, the only place the streak reads [D27].
-export const rateHighlight = (d: ReflectDraft, answer: 'yes' | 'partly' | 'no') =>
-  updateItem(d, highlightOf(d.plan)!.id, { outcome: answer === 'yes' ? 'done' : answer === 'partly' ? 'partly' : 'skipped' });
-
-// Step 4
-export const setFocus = (d: ReflectDraft, focus: 1 | 2 | 3 | 4 | 5, note = ''): ReflectDraft => ({ ...d, focus, note: note.trim() });
+// Step 3, F27 (Q91, Q95): how the done Highlight went, 1 Fell short, 2 As planned, 3 Beyond it; then focus.
+export const setHighlightRating = (d: ReflectDraft, highlightRating: HighlightRating): ReflectDraft => ({ ...d, highlightRating });
+export const setFocus = (d: ReflectDraft, focus: 1 | 2 | 3 | 4 | 5): ReflectDraft => ({ ...d, focus });
+// Q92: the note goes into the draft on every change, so Back and Next keep it; trimmed when saved.
+export const setNote = (d: ReflectDraft, note: string): ReflectDraft => ({ ...d, note });
 
 // Step 5: Qiyam of the date being reflected on, recorded, never planned [D59]
 export function addQiyam(d: ReflectDraft, fields: { title: string; activityId?: string; minutes?: number }): ReflectDraft | string {
@@ -216,7 +227,7 @@ export function finishReflect(d: ReflectDraft, ctx: ReflectContext, repo: Reposi
   d.earlier.forEach((p) => repo.savePlan(p));
   repo.savePlan(plan);
   repo.saveQiyam(d.date, d.qiyam);
-  repo.saveReflection({ planDate: d.date, focus: d.focus!, note: d.note, qiyamNothing: d.qiyamNothing, completedAt: ctx.now });
+  repo.saveReflection({ planDate: d.date, focus: d.focus!, ...(highlightDone(d) && { highlightRating: d.highlightRating }), note: d.note.trim(), qiyamNothing: d.qiyamNothing, completedAt: ctx.now });
   repo.savePlan(tomorrow);
   if (d.step === 'review') repo.saveReview(d.date);
   const celebrations = ports.newBadges();

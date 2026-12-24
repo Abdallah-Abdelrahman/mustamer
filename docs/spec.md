@@ -33,9 +33,9 @@ Mustamer is a personal iPhone app based on the *Make Time* method: Highlight, th
   - Action: what actually happened, and how far it drifted from the plan
   - Review: what was skipped, why, and whether to move it to tomorrow
 - **Reflect:** one evening flow at a time I choose [D10, D21]:
-  1. review skipped tasks and their reasons
+  1. review skipped tasks and their reasons (a Highlight never started is one of them)
   2. move tasks to tomorrow
-  3. rate the Highlight and my focus
+  3. how did it go: rate the Highlight if it was done, and my focus
   4. record what happened in Qiyam (the midnight-to-Fajr slot), or that nothing did
   5. pick tomorrow's Highlight
   A Reflect any time before Fajr counts for the day before [D54, D59]. On Friday, the weekly review runs as the last step [D22, D35].
@@ -106,7 +106,7 @@ Mustamer is a personal iPhone app based on the *Make Time* method: Highlight, th
 ### Evening Reflect
 44. As the user, I want one Reflect reminder at my configured time, so that I close each day [D10].
 45. As the user, I want to move tonight's Reflect to another time without changing the default, so that late evenings don't break the habit [D10].
-46. As the user, I want Reflect to walk me through skipped tasks and reasons, then moving tasks to tomorrow, then "did I do my Highlight?" (yes, partly or no), then focus from 1 to 5 with an optional one-line note, then what happened in Qiyam, then tomorrow's Highlight and its time slot, so that the whole evening is one short flow [D10, D21].
+46. As the user, I want Reflect to walk me through skipped tasks and reasons, then moving tasks to tomorrow, then "how did it go?" (how my Highlight went from 1 to 3 if it was done, and focus from 1 to 5 with an optional one-line note), then what happened in Qiyam, then tomorrow's Highlight and its time slot, so that the whole evening is one short flow [D10, D21]. Reflect never asks whether I did the Highlight: never started means missed (it shows in the skipped step, starred, and needs a reason), started means done [Q89]. Every step after the first has Back beside Next, keeping what I entered [Q92].
 47. As the user, I want tomorrow's plan to be built and its alerts scheduled the moment I finish Reflect, so that tomorrow is ready before I sleep [D25, D17].
 48. As the user, I want my streak counters updated at the end of Reflect, so that I see the result of the day [D27].
 49. As the user, I want a full-screen celebration with confetti, a large medal and the C2 sparkle burst sound when I earn a badge, with one tap to continue, so that consistency feels rewarding [D26, D32, D44, D47].
@@ -223,15 +223,16 @@ The design aim is one deep, pure TypeScript **core** that holds every rule. Plat
    - **Missed** [D51]: tasks with no tap at midnight become *missed*. If Reflect finishes before midnight, any still-pending later tasks become missed at that point.
    - **Qiyam entries** [D59, D60]: recorded in Reflect as unplanned items on the date they happened, with no outcome rules, never skipped/late/missed.
 6. **Reflect flow** (in core): a state machine with these steps, matching story 46 [D21]:
-   1. skipped and missed tasks, with reasons [D51]
+   1. skipped and missed tasks, with reasons [D51]; a Highlight never started is missed and listed here [Q89]
    2. move tasks to tomorrow (skipped, missed or partly) [D51]
-   3. Highlight rating
-   4. focus and one-line note
-   5. Qiyam: entries for the Qiyam slot of the date being reflected on, or "nothing happened" [D59]
-   6. tomorrow's Highlight and its slot
-   7. weekly review, if today is the review day
-   8. badge celebrations
-   9. done
+   3. how did it go: the Highlight rating (1 fell short, 2 as planned, 3 beyond it), asked only when the Highlight is done, then focus 1-5 and the one-line note [Q90, Q91]
+   4. Qiyam: entries for the Qiyam slot of the date being reflected on, or "nothing happened" [D59]
+   5. tomorrow's Highlight and its slot
+   6. weekly review, if today is the review day
+   7. badge celebrations
+   8. done
+
+   Started tasks with no Done come first ("Still running"), with their ends to confirm [D50]. Every step after the first has Back (`prev`), which returns to the previous step with the draft kept; X closes without saving [Q92].
 
    Finishing it writes the Reflection, builds tomorrow's plan, recomputes streaks and badges, and runs the notification refresh. If the weekly review day has no Reflect, or the review was missed, the review has its own reminder and is offered on the next app open. It always covers the most recent Saturday-to-Friday week, or the current week if run on Friday [D22, D35].
 7. **Streak engine** (in core, pure): `(final days with Highlight outcome, Reflect done, rest flag) → {highlightStreak, reflectStreak, freezeUsage, week strip}`. Rules [D27, D28]:
@@ -275,8 +276,8 @@ The design aim is one deep, pure TypeScript **core** that holds every rule. Plat
 - **TemplateEntry:** weekday (Sat-Fri), activityId, timing = fixed `HH:MM` | `{prayer, offsetMin}`, durationMin override
 - **PlanItem:** id, planDate, activityId?, title, plannedStart?, plannedEnd?, tz, isHighlight, unscheduled, editedByHand, movedFromItemId?, moveCount, snoozeCount (max 3), actualStart?, actualEnd?, outcome (pending | done | partly | skipped | missed), skipReason?, skipNote?
 - **QiyamEntry:** id, planDate, activityId?, title, minutes? [D59]
-- **Highlight:** a PlanItem with `isHighlight`, which is the only place its outcome is stored. It can be free text or a library activity, and its duration is the time slot picked in Reflect. Reflect's "did I do it?" (yes / partly / no) writes to this item's outcome (done / partly / skipped), and the streak reads only that.
-- **Reflection:** planDate, focus (1-5), note, qiyamNothing (bool), completedAt
+- **Highlight:** a PlanItem with `isHighlight`, which is the only place its outcome is stored. It can be free text or a library activity, and its duration is the time slot picked in Reflect. Reflect never asks for it: never started is missed, started is done [Q89]. The streak reads only that outcome, and an old `partly` Highlight reads as not done [Q90].
+- **Reflection:** planDate, focus (1-5), highlightRating? (1-3, set when the Highlight was done) [D27], note, qiyamNothing (bool), completedAt
 - **DayMark:** date, kind = rest
 - **BadgeAward:** badgeId, earnedOn, celebratedAt?
 - **Sound:** id, kind (builtin | imported), name, file, durationSec
