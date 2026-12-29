@@ -24,7 +24,7 @@ Generic reminder apps don't know about prayer times, don't compare the plan with
 
 ## Solution
 
-Mustamer is a personal iPhone app based on the *Make Time* method: Highlight, then Reflect. Laser and Energize come later [D5]. It's built with Expo / React Native, runs fully offline and keeps all data on the phone [D2, D8]. It's installed for free with SideStore and a free Apple ID [D3].
+Mustamer is a personal iPhone app based on the *Make Time* method: Highlight, then Reflect. Laser and Energize come later [D5]. It's built with Expo / React Native, runs fully offline and keeps all data on the phone [D2, D8]. It's installed for free with iloader and a free Apple ID [D3].
 
 - **Plan:** each weekday has a routine template built from a shared activity library [D11, D45]. Activities can be at a fixed time or tied to a prayer, for example "Gym 30 min after Asr". Prayer times are calculated offline from the phone's location [D12, D18]. Each evening I pick tomorrow's Highlight, and the app builds tomorrow's plan from the weekday template, the tasks I chose to move to tomorrow and the new Highlight [D6, D25].
 - **Act:** every task sends a heads-up 5 minutes before, an alert at start time with Start / Snooze 10 min / Skip buttons, and one nudge 10 minutes after start if I haven't tapped Start [D7, D13]. That's at most three alerts per task, then silence. The buttons save my tap without opening the app, and a started task is marked done at its planned end [D50, D55]. Each activity plays its own sound, which can be built-in or imported from my phone [D9, D46, D49].
@@ -49,7 +49,7 @@ Mustamer is a personal iPhone app based on the *Make Time* method: Highlight, th
 ## User Stories
 
 ### Setup and first run
-1. As the user, I want to install Mustamer by sideloading an unsigned IPA through SideStore, so that I don't have to pay for an Apple developer account [D1, D3].
+1. As the user, I want to install Mustamer by sideloading an unsigned IPA with iloader from my laptop, so that I don't have to pay for an Apple developer account [D1, D3].
 2. As the user, I want first-run setup to ask for notification permission and explain why, so that alerts work from day one.
 3. As the user, I want first-run setup to ask for location permission for prayer times, with a manual country and city option if I decline, so that prayer-linked activities have correct times [D18].
 4. As the user, I want to choose a prayer calculation method during setup, so that the times match my local masjid [D43].
@@ -182,7 +182,7 @@ Mustamer is a personal iPhone app based on the *Make Time* method: Highlight, th
 
 ### Reliability
 76. As the user, I want the app to work fully offline, so that it never depends on a network [D8].
-77. As the user, I want my data to survive SideStore re-signing every 7 days, so that refreshing never loses anything [D3, facts].
+77. As the user, I want my data to survive re-signing with iloader every 7 days, so that refreshing never loses anything [D3, facts].
 78. As the user, I want the app to deal with a day it was never opened (no Reflect done) without corrupting streaks or plans. It should apply the freeze or break the streak correctly the next time I open it.
 
 ## Implementation Decisions
@@ -190,9 +190,9 @@ Mustamer is a personal iPhone app based on the *Make Time* method: Highlight, th
 ### Platform and build
 - Expo (managed workflow with prebuild) and React Native with TypeScript. iPhone only, single user, no backend [D2, D4, D8].
 - CI is GitHub Actions on a macOS runner [D3].
-  - It builds with `CODE_SIGNING_ALLOWED=NO`, packages `Payload/` as an `.ipa` and publishes it as a **release asset**. This gives SideStore a direct link, unlike artifacts, which are zipped and need a login.
+  - It builds with `CODE_SIGNING_ALLOWED=NO`, packages `Payload/` as an `.ipa` and publishes it as a **release asset**. This gives a direct download link, unlike artifacts, which are zipped and need a login.
   - Builds run on tags or manual dispatch, not every push, because macOS minutes cost 10× on private repos.
-  - I sideload it with SideStore using a free Apple ID.
+  - I install it with iloader (Import IPA, over USB) using a free Apple ID.
 - There's no paid entitlement: no critical alerts, no push notifications, local notifications only [D15]. A config plugin **removes the `aps-environment` push entitlement** that expo-notifications adds, because a free Apple ID can't sign it.
 - Native capabilities come from Expo modules where they exist:
   - local notifications with categories and action buttons
@@ -334,7 +334,7 @@ D29 named the examples: first full week, 7/30/100-day Highlight streaks, zero-sk
   - Start / Snooze / Skip on the lock screen are recorded
   - a 3-day gap without opening the app
   - silent switch on and off, Focus mode
-  - SideStore refresh keeps the data
+  - Re-signing with iloader keeps the data
   - export a backup and import it back
 
 ## Out of Scope

@@ -6,7 +6,7 @@ const MIGRATIONS = [
   'CREATE TABLE rows (tbl TEXT NOT NULL, key TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (tbl, key)) WITHOUT ROWID;',
 ];
 
-// The database lives in Documents/SQLite, which SideStore re-signing keeps [story 77].
+// The database lives in Documents/SQLite, which re-signing with iloader keeps [story 77].
 export function openRows(name = 'mustamer.db'): Rows {
   const db = openDatabaseSync(name);
   db.execSync('PRAGMA journal_mode = WAL;');

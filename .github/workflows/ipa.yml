@@ -1,4 +1,4 @@
-# Unsigned IPA for SideStore. macOS minutes are expensive, so only on tags or manual dispatch.
+# Unsigned IPA, installed with iloader. macOS minutes are expensive, so only on tags or manual dispatch.
 name: IPA
 on:
   push:
@@ -40,5 +40,5 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             gh release create "$GITHUB_REF_NAME" Mustamer.ipa --title "Mustamer $GITHUB_REF_NAME" --notes-file docs/manual-test.md
           else
-            gh release create "build-$GITHUB_RUN_NUMBER" Mustamer.ipa --target "$GITHUB_SHA" --title "build-$GITHUB_RUN_NUMBER" --prerelease --notes "Unsigned IPA from $GITHUB_SHA. Sideload with SideStore."
+            gh release create "build-$GITHUB_RUN_NUMBER" Mustamer.ipa --target "$GITHUB_SHA" --title "build-$GITHUB_RUN_NUMBER" --prerelease --notes "Unsigned IPA from $GITHUB_SHA. Install with iloader (Import IPA)."
           fi
