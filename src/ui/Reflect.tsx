@@ -7,7 +7,7 @@ import { previewSound } from '../adapters/sounds';
 import { systemClock } from '../adapters/systemClock';
 import { awardBadges, BADGES, loadHistory } from '../core/badges';
 import { closeRunning, prefilledEnd, running } from '../core/actions';
-import { addDays, formatMin, localDate, reflectDate } from '../core/calendar';
+import { addDays, formatMin, localDate, reflectDate, weekday } from '../core/calendar';
 import { liveActivities, startAt } from '../core/library';
 import { applySlide, highlightOf, highlightStart, newItem, plannedOf, resolveClash, type PlanItem, type Slot } from '../core/plan';
 import { prayerTimes } from '../core/prayer';
@@ -21,6 +21,7 @@ import {
   isFirst,
   isLast,
   movable,
+  moveDate,
   next,
   pickTomorrowHighlight,
   qiyamNothing,
@@ -47,7 +48,7 @@ import { CELEBRATION_SOUND } from '../core/sounds';
 import { RATING_WORDS, weeklyStats } from '../core/stats';
 import { KpiCard, loadBreakdown, loadKpis } from './Kpis';
 import { repo } from './db';
-import { hhmm } from './fields';
+import { DAY_NAMES, hhmm } from './fields';
 import { addMin, Btn, Chip, EmptyState, ErrorText, Group, Kicker, Row, Sheet, SlotPicker, Tag, TimeSheet } from './kit';
 import { C, R, s } from './theme';
 import { AroundChoice, AroundRow, askMove, ClashNote, NO_AROUND, type Around } from './TaskSheet';
@@ -79,7 +80,7 @@ export function pastCelebrations(): BadgeAward[] {
   return toCelebrate().filter((a) => a.earnedOn < current);
 }
 
-const STEPS = ['skipped', 'move', 'how', 'qiyam', 'tomorrow', 'review']; // the stepper's 6 bars
+const STEPS = ['skipped', 'move', 'how', 'qiyam', 'tomorrow', 'review']; // the stepper's 6 bars; a catch-up has the first 4 (F90)
 const TITLES: Record<string, string> = {
   running: 'Still running',
   skipped: 'What slipped?',
@@ -92,8 +93,9 @@ const TITLES: Record<string, string> = {
 const cap = (w: string) => w[0].toUpperCase() + w.slice(1);
 
 // Evening Reflect [S46-S48, S80, S83, D21], F25-F33: one short flow, nothing saved until Finish.
-export default function Reflect({ onClose }: { onClose: () => void }) {
-  const [draft, setDraft] = useState<ReflectDraft | string>(() => startReflect(repo, reflectCtx()));
+// F90 RF-12 (Q97 A): `catchUp` reflects a missed night instead: its kicker, 4 bars, moves to today, closes on Finish.
+export default function Reflect({ onClose, catchUp }: { onClose: () => void; catchUp?: string }) {
+  const [draft, setDraft] = useState<ReflectDraft | string>(() => startReflect(repo, reflectCtx(), catchUp));
   const [error, setError] = useState('');
   if (typeof draft === 'string')
     return (
@@ -121,8 +123,13 @@ export default function Reflect({ onClose }: { onClose: () => void }) {
     setError('');
     setDraft(r);
   };
-  const finish = () => go(finishReflect(draft, ctx, repo, { newBadges: toCelebrate, refresh: () => void refresh(repo) }));
+  const finish = () => {
+    const r = finishReflect(draft, ctx, repo, { newBadges: toCelebrate, refresh: () => void refresh(repo) });
+    if (typeof r !== 'string' && r.catchUp) return onClose(); // no "Day closed": that day has passed
+    go(r);
+  };
   const at = Math.max(0, STEPS.indexOf(draft.step)); // 'running' lights the first bar
+  const bars = draft.catchUp ? STEPS.slice(0, 4) : STEPS;
 
   return (
     <View style={{ flex: 1, backgroundColor: C.bg }}>
@@ -131,16 +138,16 @@ export default function Reflect({ onClose }: { onClose: () => void }) {
           <View style={{ flex: 1, gap: 2 }}>
             <View style={[s.row, { gap: 6 }]}>
               <Moon size={13} color={C.purple} />
-              <Kicker color={C.purple}>{`Reflect · ${dayTitle(draft.date)}`}</Kicker>
+              <Kicker color={C.purple}>{`${draft.catchUp ? 'Catch up' : 'Reflect'} · ${dayTitle(draft.date)}`}</Kicker>
             </View>
-            <Text style={s.title}>{TITLES[draft.step]}</Text>
+            <Text style={s.title}>{draft.catchUp && draft.step === 'move' ? 'Move to today?' : TITLES[draft.step]}</Text>
           </View>
           <Pressable accessibilityRole="button" accessibilityLabel="Close without saving" onPress={onClose} style={{ backgroundColor: C.s1, borderRadius: 999, padding: 8 }}>
             <X size={18} color={C.muted} />
           </Pressable>
         </View>
         <View style={{ flexDirection: 'row', gap: 6 }}>
-          {STEPS.map((st, i) => (
+          {bars.map((st, i) => (
             <View key={st} style={{ flex: 1, height: 4, borderRadius: 2, backgroundColor: i <= at ? C.purple : C.s2 }} />
           ))}
         </View>
@@ -300,7 +307,7 @@ function MoveStep({ draft, ctx, set }: StepProps) {
   const toggle = (id: string, title: string) => {
     const copy = !draft.moveIds.includes(id) && moveCopy(draft, ctx, repo, id);
     if (!copy) return set(toggleMove(draft, id));
-    askMove(title, addDays(draft.date, 1), copy.start, (merge) => set(toggleMove(draft, id, merge)));
+    askMove(title, moveDate(draft), copy.start, (merge) => set(toggleMove(draft, id, merge)));
   };
   return (
     <>
@@ -315,14 +322,15 @@ function MoveStep({ draft, ctx, set }: StepProps) {
               right={
                 <View style={[s.row, { gap: 4 }]}>
                   {on && <Check size={14} color={C.gold} />}
-                  <Text style={{ color: on ? C.gold : C.muted, fontSize: 14 }}>{on ? 'Move' : 'Leave'}</Text>
+                  <Text style={{ color: on ? C.gold : C.muted, fontSize: 14 }}>{on ? (draft.catchUp ? `Move to ${DAY_NAMES[weekday(draft.catchUp)].slice(0, 3)}` : 'Move') : 'Leave'}</Text>
                 </View>
               }
             />
           );
         })}
       </Group>
-      <Text style={[s.body, { color: C.muted }]}>Moved tasks wait in tomorrow&apos;s Unscheduled until you give them a time.</Text>
+      <Text style={[s.body, { color: C.muted }]}>{`Moved tasks wait in ${draft.catchUp ? 'today' : 'tomorrow'}'s Unscheduled until you give them a time.`}</Text>
+      {draft.catchUp && <Text style={[s.body, { color: C.muted }]}>Then: how did it go, Qiyam. No tomorrow&apos;s Highlight: that day has passed.</Text>}
     </>
   );
 }

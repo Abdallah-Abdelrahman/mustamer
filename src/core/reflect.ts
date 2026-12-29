@@ -1,9 +1,9 @@
 import { closeRunning, missPending, prefilledEnd, qiyamEntry, running, settle } from './actions';
 import { addDays, atLocal, dayCutoff, localDate, reflectDate, weekday, weekStart, type PlanDate, type Weekday } from './calendar';
 import type { Library } from './library';
-import { buildPlan, HIGHLIGHT_TIME_ERROR, highlightOf, highlightTimeError, newItem, plannedOf, setHighlight, templateCopyFor, type DayPlan, type HighlightPick, type PlanContext, type Slot } from './plan';
+import { buildPlan, HIGHLIGHT_TIME_ERROR, highlightOf, highlightTimeError, newItem, plannedOf, setHighlight, templateCopyFor, type DayPlan, type HighlightPick, type PlanContext, type PlanItem, type Slot } from './plan';
 import type { AroundPrayer, PrayerTimes } from './prayer';
-import type { BadgeAward, HighlightRating, QiyamEntry, Repository } from './repository';
+import type { BadgeAward, HighlightRating, QiyamEntry, Reflection, Repository } from './repository';
 
 // Story 46 order [D21]. Steps with nothing to show are passed over; 'skipped' always shows (F60 when empty).
 // 'running' comes first when a started task never got a Done [D50, F66].
@@ -41,11 +41,14 @@ export type ReflectDraft = {
   tomorrowFor?: string; // the moves it was built with: Back and Next keep it (and its Highlight) unless they changed
   heldHighlight?: string; // a named Highlight not saved yet: no slot, or its overlap warning is still open
   celebrations: BadgeAward[];
+  catchUp?: PlanDate; // Q97 A: a missed night caught up today (this date): moves land here; no tomorrow, no review
 };
 
 const fajrOf = (ctx: ReflectContext) => (d: PlanDate) => ctx.prayersOf(d).fajr;
 const planCtx = (ctx: ReflectContext, date: PlanDate): PlanContext => ({ date, lib: ctx.lib, prayers: ctx.prayersOf(date), timeZone: ctx.timeZone });
-const tomorrowOf = (d: ReflectDraft) => addDays(d.date, 1);
+// Where moves land: the next day, or today for a catch-up (F90).
+export const moveDate = (d: ReflectDraft) => d.catchUp ?? addDays(d.date, 1);
+const tomorrowOf = moveDate;
 
 // D21, Q89 (F25): the Highlight is inferred, never asked. Never started, it is missed and explained here like any task.
 export const toExplain = (d: ReflectDraft) => d.plan.items.filter((i) => i.outcome === 'skipped' || i.outcome === 'missed');
@@ -54,24 +57,35 @@ export const highlightDone = (d: ReflectDraft) => highlightOf(d.plan)?.outcome =
 export const movable = (d: ReflectDraft) => d.plan.items.filter((i) => ['skipped', 'missed', 'partly'].includes(i.outcome));
 
 const applies = (d: ReflectDraft, ctx: ReflectContext, s: ReflectStep) =>
-  s === 'running' ? runningOf(d).length > 0
+  d.catchUp && (s === 'tomorrow' || s === 'review') ? false // F90: that day has passed
+  : s === 'running' ? runningOf(d).length > 0
   : s === 'move' ? movable(d).length > 0
   : s === 'review' ? weekday(d.date) === ctx.weeklyReviewDay && reviewCounts(d.date, ctx.firstDay)
   : true;
 
-const steps = (d: ReflectDraft, ctx: ReflectContext) => INPUT_STEPS.filter((s) => applies(d, ctx, s));
+export const steps = (d: ReflectDraft, ctx: ReflectContext) => INPUT_STEPS.filter((s) => applies(d, ctx, s));
+
+// The day moves land on, with them added; no Highlight yet: never an error.
+const withMoves = (d: ReflectDraft, ctx: ReflectContext, repo: Repository) =>
+  buildPlan(repo.plan(tomorrowOf(d)), planCtx(ctx, tomorrowOf(d)), d.plan.items.filter((i) => d.moveIds.includes(i.id)), undefined, d.mergeIds) as DayPlan;
 
 function enter(d: ReflectDraft, ctx: ReflectContext, step: ReflectStep, repo: Repository): ReflectDraft {
   const moves = JSON.stringify([d.moveIds, d.mergeIds]);
   if (step !== 'tomorrow' || (d.tomorrow && d.tomorrowFor === moves)) return { ...d, step };
-  const moved = d.plan.items.filter((i) => d.moveIds.includes(i.id));
-  const tomorrow = buildPlan(repo.plan(tomorrowOf(d)), planCtx(ctx, tomorrowOf(d)), moved, undefined, d.mergeIds) as DayPlan; // no Highlight yet: never an error
-  return { ...d, step, tomorrow, tomorrowFor: moves };
+  return { ...d, step, tomorrow: withMoves(d, ctx, repo), tomorrowFor: moves };
 }
 
+// Q97 A (D54, F88, F89): once a night's own Reflect closed at the next Fajr, it can be caught up until the end of
+// the second day after it (Sun 27 until Tue 29 23:59).
+export const catchUpUntil = (date: PlanDate) => addDays(date, 2);
+export const catchUpOpen = (date: PlanDate, now: Date, timeZone: string, fajr: (d: PlanDate) => Date) =>
+  reflectDate(now, timeZone, fajr) > date && now < dayCutoff(catchUpUntil(date), timeZone);
+
 // A Reflect before Fajr counts for the day before [D54]. Untapped tasks are missed now, so I can explain and move them [D51].
-export function startReflect(repo: Repository, ctx: ReflectContext): ReflectDraft | string {
-  const date = reflectDate(ctx.now, ctx.timeZone, fajrOf(ctx));
+// `missed`: catch up that night instead (Q97 A), not a rest day, while its window is open.
+export function startReflect(repo: Repository, ctx: ReflectContext, missed?: PlanDate): ReflectDraft | string {
+  if (missed && (!catchUpOpen(missed, ctx.now, ctx.timeZone, fajrOf(ctx)) || repo.restDays().includes(missed))) return 'This night can no longer be caught up.';
+  const date = missed ?? reflectDate(ctx.now, ctx.timeZone, fajrOf(ctx));
   const saved = repo.plan(date);
   if (!saved) return 'There is no plan to reflect on.';
   // A second Reflect would move tasks and build tomorrow twice.
@@ -79,7 +93,7 @@ export function startReflect(repo: Repository, ctx: ReflectContext): ReflectDraf
   const plan = missPending(settle(saved, ctx.now, ctx.timeZone));
   const earlier = runningBefore(repo, date);
   const ends = Object.fromEntries([...earlier, plan].flatMap(running).map((i) => [i.id, prefilledEnd(i)]));
-  const d: ReflectDraft = { date, step: 'skipped', plan, earlier, ends, moveIds: [], mergeIds: [], note: '', qiyam: [], qiyamNothing: false, celebrations: [] };
+  const d: ReflectDraft = { date, step: 'skipped', plan, earlier, ends, moveIds: [], mergeIds: [], note: '', qiyam: [], qiyamNothing: false, celebrations: [], ...(missed && { catchUp: localDate(ctx.now, ctx.timeZone) }) };
   return enter(d, ctx, steps(d, ctx)[0], repo);
 }
 
@@ -205,6 +219,27 @@ export const historyFrom = (today: PlanDate, w: number) => addDays(weekStart(tod
 export const historyNeedsPage = (today: PlanDate, w: number, first: PlanDate | undefined, contentH: number, screenH: number) =>
   !!first && historyFrom(today, w) > first && contentH < screenH + 300;
 
+// Q98 (D22, F88, F91): every day from `from` to `to` that has a plan, a Reflect or a rest day, newest first.
+// Today waits for tonight; a past day without a Reflect offers Catch up while its window is open.
+export type HistoryDay = { date: PlanDate; reflection?: Reflection; rest: boolean; highlight?: PlanItem; tonight: boolean; catchUp: boolean };
+export function historyDays(
+  from: PlanDate,
+  to: PlanDate,
+  data: { plans: DayPlan[]; reflections: Reflection[]; rest: PlanDate[] },
+  at: { now: Date; timeZone: string; fajrOf: (d: PlanDate) => Date },
+): HistoryDay[] {
+  const today = localDate(at.now, at.timeZone);
+  const within = (d: PlanDate) => d >= from && d <= to;
+  const dates = [...new Set([...data.plans.map((p) => p.date), ...data.reflections.map((r) => r.planDate), ...data.rest].filter(within))].sort().reverse();
+  return dates.map((date) => {
+    const plan = data.plans.find((p) => p.date === date);
+    const reflection = data.reflections.find((r) => r.planDate === date);
+    const rest = data.rest.includes(date);
+    const missed = !reflection && !rest && !!plan;
+    return { date, reflection, rest, highlight: plan && highlightOf(plan), tonight: missed && date === today, catchUp: missed && catchUpOpen(date, at.now, at.timeZone, at.fajrOf) };
+  });
+}
+
 // A review day in the last week that passed without its review: offered on app open, with its own reminder [D35].
 export function dueReview(today: PlanDate, reviewDay: Weekday, reviewed: PlanDate[]): PlanDate | undefined {
   const last = [1, 2, 3, 4, 5, 6, 7].map((n) => addDays(today, -n)).find((d) => weekday(d) === reviewDay)!;
@@ -221,7 +256,8 @@ export function finishReflect(d: ReflectDraft, ctx: ReflectContext, repo: Reposi
   if (!isLast(d, ctx)) return 'Finish the remaining steps first.';
   const error = stepError(d);
   if (error) return error;
-  const tomorrow = d.tomorrow!;
+  // A catch-up saves today only when something moved there (F90).
+  const tomorrow = d.catchUp ? (d.moveIds.length ? withMoves(d, ctx, repo) : undefined) : d.tomorrow!;
   // After midnight the untapped tasks are already missed; before it, missPending did it at start [D51].
   const settled = ctx.now >= dayCutoff(d.date, ctx.timeZone) ? settle(d.plan, ctx.now, ctx.timeZone) : d.plan;
   // The "other" note goes into the draft on every change, so it is trimmed here, as the How note is [D20].
@@ -229,10 +265,10 @@ export function finishReflect(d: ReflectDraft, ctx: ReflectContext, repo: Reposi
   d.earlier.forEach((p) => repo.savePlan(p));
   repo.savePlan(plan);
   repo.saveQiyam(d.date, d.qiyam);
-  repo.saveReflection({ planDate: d.date, focus: d.focus!, ...(highlightDone(d) && { highlightRating: d.highlightRating }), note: d.note.trim(), qiyamNothing: d.qiyamNothing, completedAt: ctx.now });
-  repo.savePlan(tomorrow);
+  repo.saveReflection({ planDate: d.date, focus: d.focus!, ...(highlightDone(d) && { highlightRating: d.highlightRating }), note: d.note.trim(), qiyamNothing: d.qiyamNothing, completedAt: ctx.now, ...(d.catchUp && { caughtUpAt: ctx.now }) });
+  if (tomorrow) repo.savePlan(tomorrow);
   if (d.step === 'review') repo.saveReview(d.date);
-  const celebrations = ports.newBadges();
+  const celebrations = d.catchUp ? [] : ports.newBadges(); // Q97 A: no badges for a caught-up night
   ports.refresh();
   return { ...d, plan, celebrations, step: celebrations.length ? 'celebrate' : 'done' };
 }

@@ -57,6 +57,7 @@ export default function App() {
   const [generation, setGeneration] = useState(0);
   const [version, setVersion] = useState(0);
   const [reflectOpen, setReflectOpen] = useState(false);
+  const [catchUp, setCatchUp] = useState<string>(); // a missed night caught up from Week (Q97 A, F89)
   const [celebrations, setCelebrations] = useState<BadgeAward[]>([]);
   const [stale, setStale] = useState(false);
   // F74 DR-2 [D36]: Badges and Settings push in from the right over the open menu and peek, one motion.
@@ -232,7 +233,7 @@ export default function App() {
             {tab === 'Today' && <Today key={generation} edge={edge} onMenu={() => springTo(true)} onReflect={() => setReflectOpen(true)} onTemplates={() => setTab('Templates')} version={version} />}
         {/* F9: a refresh re-renders the tabs (version prop) instead of remounting them, so the Today segment,
             day and any open sheet survive switching apps. Only a restore (generation) remounts. */}
-            {tab === 'Week' && <Week key={generation} onMenu={() => springTo(true)} version={version} />}
+            {tab === 'Week' && <Week key={generation} onMenu={() => springTo(true)} onCatchUp={(d) => (setCatchUp(d), setReflectOpen(true))} version={version} />}
             {tab === 'Templates' && <Templates key={generation} onMenu={() => springTo(true)} />}
           </View>
           <ToastHost />
@@ -297,10 +298,12 @@ export default function App() {
           }}
         />
       )}
-      <Modal visible={reflectOpen} animationType="slide" onRequestClose={() => setReflectOpen(false)}>
+      <Modal visible={reflectOpen} animationType="slide" onRequestClose={() => (setReflectOpen(false), setCatchUp(undefined))}>
         <Reflect
+          catchUp={catchUp}
           onClose={() => {
             setReflectOpen(false);
+            setCatchUp(undefined);
             setCelebrations([]); // Reflect celebrates every uncelebrated badge itself
             setVersion((v) => v + 1);
           }}

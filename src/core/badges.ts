@@ -25,7 +25,9 @@ export type History = { input: StreakInput; plans: DayPlan[]; reflections: Refle
 
 export const highlightStreak = (h: History) =>
   streak(h.input, new Set(h.plans.filter((p) => highlightOf(p)?.outcome === 'done').map((p) => p.date)));
-export const reflectStreak = (h: History) => streak(h.input, new Set(h.reflections.map((r) => r.planDate)));
+// Q97 A (D54): a caught-up night counts for neither the Reflect streak nor any badge.
+const counted = (h: History) => h.reflections.filter((r) => !r.caughtUpAt);
+export const reflectStreak = (h: History) => streak(h.input, new Set(counted(h).map((r) => r.planDate)));
 
 const MIN = 60_000;
 const startDelay = (i: PlanItem) => (i.actualStart && i.plannedStart ? (i.actualStart.getTime() - i.plannedStart.getTime()) / MIN : undefined);
@@ -49,7 +51,7 @@ export function badges(h: History, stored: BadgeAward[] = []): BadgeStatus[] {
   const all = dates(h);
   const final = all.filter((d) => !h.input.openDates.includes(d));
   const plan = new Map(h.plans.map((p) => [p.date, p]));
-  const reflected = new Set(h.reflections.map((r) => r.planDate));
+  const reflected = new Set(counted(h).map((r) => r.planDate));
   const thisWeek = weekStart(h.input.today);
 
   // 1. First Full Week, earned on that week's Friday.
@@ -89,7 +91,7 @@ export function badges(h: History, stored: BadgeAward[] = []): BadgeStatus[] {
   }
 
   // 9. Focus 5: three 5/5 days in one week, earned on the third.
-  const fives = h.reflections.filter((r) => r.focus === 5).map((r) => r.planDate).sort();
+  const fives = counted(h).filter((r) => r.focus === 5).map((r) => r.planDate).sort();
   const focusOn = fives.find((d) => fives.filter((x) => weekStart(x) === weekStart(d) && x <= d).length >= 3);
 
   // 10. On Time ×50: started no more than 5 min late, early counts, over all time; earned on the 50th.
@@ -149,7 +151,7 @@ export function streakNote(h: History | undefined, kind: 'Highlight' | 'Reflect'
   if (mark === 'rest') return { mark, title: `${day}: rest day.`, text: 'You turned it on, so it neither counts nor breaks the streak, and the freeze stays unused.' };
   const plan = h.plans.find((p) => p.date === d);
   const hl = plan && highlightOf(plan);
-  const hit = kind === 'Highlight' ? hl?.outcome === 'done' : h.reflections.some((r) => r.planDate === d);
+  const hit = kind === 'Highlight' ? hl?.outcome === 'done' : counted(h).some((r) => r.planDate === d);
   if (hit) {
     const [a, b] = hl?.actualStart && hl.actualEnd ? [hl.actualStart, hl.actualEnd] : [hl?.plannedStart, hl?.plannedEnd];
     const what = kind === 'Highlight' ? `${hl!.title} for ${formatMin(Math.round((+b! - +a!) / MIN))}. ` : '';
