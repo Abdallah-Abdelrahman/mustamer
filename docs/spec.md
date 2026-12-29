@@ -24,7 +24,7 @@ Generic reminder apps don't know about prayer times, don't compare the plan with
 
 ## Solution
 
-Mustamer is a personal iPhone app based on the *Make Time* method: Highlight, then Reflect. Laser and Energize come later [D5]. It's built with Expo / React Native, runs fully offline and keeps all data on the phone [D2, D8]. It's installed for free with SideStore and a free Apple ID [D3].
+Mustamer is a personal iPhone app based on the *Make Time* method: Highlight, then Reflect. Laser and Energize come later [D5]. It's built with Expo / React Native, runs fully offline and keeps all data on the phone [D2, D8]. It's installed for free with iloader and a free Apple ID [D3].
 
 - **Plan:** each weekday has a routine template built from a shared activity library [D11, D45]. Activities can be at a fixed time or tied to a prayer, for example "Gym 30 min after Asr". Prayer times are calculated offline from the phone's location [D12, D18]. Each evening I pick tomorrow's Highlight, and the app builds tomorrow's plan from the weekday template, the tasks I chose to move to tomorrow and the new Highlight [D6, D25].
 - **Act:** every task sends a heads-up 5 minutes before, an alert at start time with Start / Snooze 10 min / Skip buttons, and one nudge 10 minutes after start if I haven't tapped Start [D7, D13]. That's at most three alerts per task, then silence. The buttons save my tap without opening the app, and a started task is marked done at its planned end [D50, D55]. Each activity plays its own sound, which can be built-in or imported from my phone [D9, D46, D49].
