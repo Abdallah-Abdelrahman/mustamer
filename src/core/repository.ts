@@ -8,7 +8,8 @@ export type QiyamEntry = { id: string; planDate: PlanDate; activityId?: string; 
 // D27 (F27, Q91): how the done Highlight went: 1 Fell short, 2 As planned, 3 Beyond it.
 export type HighlightRating = 1 | 2 | 3;
 // highlightRating: set when that day's Highlight was done, required then [D21, D27].
-export type Reflection = { planDate: PlanDate; focus: 1 | 2 | 3 | 4 | 5; highlightRating?: HighlightRating; note: string; qiyamNothing: boolean; completedAt: Date };
+// caughtUpAt: saved by a catch-up after the night (Q97 A); it counts in Week, never for the Reflect streak or badges.
+export type Reflection = { planDate: PlanDate; focus: 1 | 2 | 3 | 4 | 5; highlightRating?: HighlightRating; note: string; qiyamNothing: boolean; completedAt: Date; caughtUpAt?: Date };
 export type BadgeAward = { badgeId: string; earnedOn: PlanDate; celebratedAt?: Date };
 export type Sound = { id: string; kind: 'builtin' | 'imported'; name: string; file: string; durationSec: number };
 export type Settings = {
@@ -38,7 +39,7 @@ export type Row = [table: string, key: string, data: string];
 
 export type Repository = ReturnType<typeof createRepository>;
 
-const DATE_FIELDS = new Set(['plannedStart', 'plannedEnd', 'actualStart', 'actualEnd', 'snoozedAt', 'stillAt', 'installedAt', 'completedAt', 'celebratedAt']);
+const DATE_FIELDS = new Set(['plannedStart', 'plannedEnd', 'actualStart', 'actualEnd', 'snoozedAt', 'stillAt', 'installedAt', 'completedAt', 'celebratedAt', 'caughtUpAt']);
 const parse = <T>(json: string): T => JSON.parse(json, (k, v) => (DATE_FIELDS.has(k) && typeof v === 'string' ? new Date(v) : v));
 
 export function createRepository(rows: Rows) {

@@ -39,6 +39,7 @@ Mustamer is a personal iPhone app based on the *Make Time* method: Highlight, th
   4. record what happened in Qiyam (the midnight-to-Fajr slot), or that nothing did
   5. pick tomorrow's Highlight
   A Reflect any time before Fajr counts for the day before [D54, D59]. On Friday, the weekly review runs as the last step [D22, D35].
+  A missed night can be caught up for 2 more days: reasons (moves go to today), how it went and Qiyam, with no tomorrow's Highlight and no streak or badge credit [D54, Q97 A].
 - **Day boundary:** a day runs from Fajr to midnight. Midnight to Fajr is **Qiyam** (قيام): nothing is planned there, it's only recorded in Reflect [D52, D53, D58].
 - **Keep going:**
   - a Highlight streak and a Reflect streak, with a weekly freeze and rest days [D27, D28]
@@ -125,6 +126,7 @@ Mustamer is a personal iPhone app based on the *Make Time* method: Highlight, th
     - what went well and what to change: the best and the worst activity and prayer window from the last 4 weeks of Highlight ratings, once there are 8 or more spanning 4 weeks [Q94 C]
     so that I can adjust next week's templates [D22].
 54. As the user, I want to open the Week tab at any time to see this week's numbers so far, so that I don't have to wait until Friday.
+54b. As the user, I want every day from day 1 to today in the Week history, a missed night too (dashed moon, "No Reflect", its Highlight result, or "Catch up" while its window is open; today reads "Today · Reflect at HH:MM"), so that no day silently disappears. A tap opens the day read-only [D22, Q98].
 55. As the user, I want all badges shown as a trophy grid of round jars on a Badges screen opened from the menu drawer [D33]. Earned badges show as gold medals. In-progress badges show as jars filled with liquid to their progress level, for example Fajr 5/7 is about 71% full. One-off badges stay as empty jars until earned. This way I see what's close to being earned [D33, D34].
 56. As the user, I want the jar liquid to move in one slow, low wave (about a 2.6 s loop) with no sound, and to stay still when iOS Reduce Motion is on, so that the animation feels alive without being noisy [D34].
 
@@ -233,6 +235,8 @@ The design aim is one deep, pure TypeScript **core** that holds every rule. Plat
    7. badge celebrations
    8. done
 
+   **Catch up** [D54, Q97 A]: a night with a plan and no Reflect, not a rest day, can be caught up once its own Reflect closed at the next Fajr, until the end of the second day after it (`catchUpOpen`; Sun 27 until Tue 29 23:59). It runs Still running, skipped, move (to today, the merge question applies), how and Qiyam; no tomorrow's Highlight, no weekly review. Finishing saves the Reflection with `caughtUpAt`, saves today if anything moved, and runs the notification refresh. It counts in Week (reasons, ratings, history) but never for the Reflect streak or badges.
+
    Started tasks with no Done come first ("Still running"), with their ends to confirm [D50]. Every step after the first has Back (`prev`), which returns to the previous step with the draft kept; X closes without saving [Q92].
 
    Finishing it writes the Reflection, builds tomorrow's plan, recomputes streaks and badges, and runs the notification refresh. If the weekly review day has no Reflect, or the review was missed, the review has its own reminder and is offered on the next app open. It always covers the most recent Saturday-to-Friday week, or the current week if run on Friday [D22, D35].
@@ -279,7 +283,7 @@ The design aim is one deep, pure TypeScript **core** that holds every rule. Plat
 - **PlanItem:** id, planDate, activityId?, title, plannedStart?, plannedEnd?, tz, isHighlight, unscheduled, editedByHand, movedFromItemId?, moveCount, snoozeCount (max 3), actualStart?, actualEnd?, outcome (pending | done | partly | skipped | missed), skipReason?, skipNote?
 - **QiyamEntry:** id, planDate, activityId?, title, minutes? [D59]
 - **Highlight:** a PlanItem with `isHighlight`, which is the only place its outcome is stored. It can be free text or a library activity, and its duration is the time slot picked in Reflect. Reflect never asks for it: never started is missed, started is done [Q89]. The streak reads only that outcome, and an old `partly` Highlight reads as not done [Q90].
-- **Reflection:** planDate, focus (1-5), highlightRating? (1-3, set when the Highlight was done) [D27], note, qiyamNothing (bool), completedAt
+- **Reflection:** planDate, focus (1-5), highlightRating? (1-3, set when the Highlight was done) [D27], note, qiyamNothing (bool), completedAt, caughtUpAt? (a catch-up: no streak or badge credit) [D54, Q97 A]
 - **DayMark:** date, kind = rest
 - **BadgeAward:** badgeId, earnedOn, celebratedAt?
 - **Sound:** id, kind (builtin | imported), name, file, durationSec

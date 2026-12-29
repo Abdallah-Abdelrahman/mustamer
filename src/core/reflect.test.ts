@@ -1,7 +1,7 @@
-import { atLocal, isFinal } from './calendar';
+import { addDays, atLocal, isFinal } from './calendar';
 import { seedLibrary } from './library';
 import type { DayPlan, PlanItem } from './plan';
-import { changeTomorrowHighlight, finishReflect, historyNeedsPage, next, reflectBar, runningOf, setEnd, qiyamNothing, moveCopy, prev, setFocus, setNote, setHighlightRating, toExplain, setReason, startReflect, toggleMove, type ReflectContext, type ReflectDraft } from './reflect';
+import { changeTomorrowHighlight, finishReflect, historyNeedsPage, next, reflectBar, runningOf, setEnd, qiyamNothing, moveCopy, prev, setFocus, setNote, catchUpOpen, historyDays, steps, setHighlightRating, toExplain, setReason, startReflect, toggleMove, type ReflectContext, type ReflectDraft } from './reflect';
 import { createRepository, memoryRows } from './repository';
 
 const tz = 'Africa/Cairo';
@@ -219,4 +219,52 @@ test('an "other" note in What slipped is kept through Back and Next and saved tr
   d = ok(next(qiyamNothing(ok(next(setFocus(d, 3), ctx, repo))), ctx, repo));
   ok(finishReflect(d, ctx, repo, { newBadges: () => [], refresh: () => {} }));
   expect(repo.plan(fri)!.items.map((i) => [i.skipReason, i.skipNote])).toEqual([['other', 'Phone call']]);
+});
+
+describe('catch up a missed night [Q97 A, Q98, D54]', () => {
+  const sun = '2026-12-13';
+  const mon = '2026-12-14';
+  const tue = '2026-12-15';
+  const fajr = (d: string) => t(d).fajr;
+
+  test('open from the next Fajr until the end of the second day after', () => {
+    expect(catchUpOpen(sun, at(mon, '04:59'), tz, fajr)).toBe(false); // still its own late Reflect
+    expect(catchUpOpen(sun, at(mon, '05:00'), tz, fajr)).toBe(true);
+    expect(catchUpOpen(sun, at(tue, '23:59'), tz, fajr)).toBe(true);
+    expect(catchUpOpen(sun, at('2026-12-16', '00:00'), tz, fajr)).toBe(false);
+  });
+
+  test('steps: no tomorrow, no review; moves land on today; saved with caughtUpAt, no badges, alerts refreshed', () => {
+    const repo = createRepository(memoryRows());
+    const read = { ...item('read', '09:00'), planDate: sun, plannedStart: at(sun, '09:00'), plannedEnd: at(sun, '10:00') };
+    repo.savePlan({ date: sun, status: 'built', droppedEntryIds: [], items: [read] });
+    repo.savePlan({ date: tue, status: 'built', droppedEntryIds: [], items: [] });
+    const ctx: ReflectContext = { now: at(tue, '20:00'), timeZone: tz, lib: seedLibrary(), prayersOf: t, weeklyReviewDay: 'sun', firstDay: sun };
+    let d: ReflectDraft = ok(startReflect(repo, ctx, sun));
+    expect([d.date, d.catchUp, steps(d, ctx)]).toEqual([sun, tue, ['skipped', 'move', 'how', 'qiyam']]); // Sunday is the review day: no review either
+    d = ok(next(toggleMove(ok(next(setReason(d, 'read', 'tired'), ctx, repo)), 'read'), ctx, repo));
+    d = ok(next(setFocus(d, 3), ctx, repo));
+    const ports = { badges: 0, refresh: 0 };
+    d = ok(finishReflect(qiyamNothing(d), ctx, repo, { newBadges: () => (ports.badges++, []), refresh: () => void ports.refresh++ }));
+    expect(repo.reflections(sun, sun).map((r) => [r.focus, r.caughtUpAt])).toEqual([[3, at(tue, '20:00')]]);
+    expect(repo.plan(tue)!.items.filter((i) => !i.activityId?.startsWith('prayer-')).map((i) => [i.title, i.unscheduled, i.movedFromItemId])).toEqual([['read', true, 'read']]);
+    expect(repo.plan(addDays(sun, 1))).toBeUndefined(); // nothing built for the Monday after
+    expect(ports).toEqual({ badges: 0, refresh: 1 });
+    expect(startReflect(repo, ctx, sun)).toBe('Reflect is already done for this day.');
+    expect(startReflect(repo, { ...ctx, now: at('2026-12-16', '00:01') }, tue)).toBe('This night can no longer be caught up.'); // Tue is still tonight's own
+  });
+
+  test('every day with a plan has a history row; a missed one offers Catch up while open', () => {
+    const plan = (d: string): DayPlan => ({ date: d, status: 'built', droppedEntryIds: [], items: [] });
+    const reflection = { planDate: '2026-12-12', focus: 4 as const, note: '', qiyamNothing: false, completedAt: at('2026-12-12', '21:00') };
+    const rows = historyDays('2026-12-12', tue, { plans: ['2026-12-12', sun, mon, tue].map(plan), reflections: [reflection], rest: [] }, { now: at(tue, '09:00'), timeZone: tz, fajrOf: fajr });
+    expect(rows.map((r) => [r.date, !!r.reflection, r.tonight, r.catchUp])).toEqual([
+      [tue, false, true, false],
+      [mon, false, false, true],
+      [sun, false, false, true],
+      ['2026-12-12', true, false, false], // Sat: its window closed Mon 23:59, but it was reflected
+    ]);
+    const later = historyDays(sun, tue, { plans: [plan(sun)], reflections: [], rest: [] }, { now: at('2026-12-16', '09:00'), timeZone: tz, fajrOf: fajr });
+    expect(later.map((r) => [r.date, r.catchUp])).toEqual([[sun, false]]); // after the window: read-only
+  });
 });

@@ -1,5 +1,5 @@
 import { addDays } from './calendar';
-import { badges, streakNote, type History } from './badges';
+import { badges, reflectStreak, streakNote, type History } from './badges';
 import { newItem, type DayPlan } from './plan';
 import { streak, type StreakInput } from './streaks';
 
@@ -135,4 +135,13 @@ describe('a tapped streak dot explains its day [D31, F84]', () => {
     expect(streakNote(late, 'Highlight', day(1))).toEqual({ mark: 'none', title: 'Sun 13 Dec: Highlight not done.', text: 'Day 1 never counts as a miss, so the streak just starts later.' });
     expect(streakNote(late, 'Reflect', day(1))).toEqual({ mark: 'none', title: 'Sun 13 Dec: Reflect not done.', text: 'Day 1 never counts as a miss, so the streak just starts later.' });
   });
+});
+
+test('a caught-up Reflect counts for neither the Reflect streak nor a badge [Q97 A, D54]', () => {
+  const r = (n: number, caught = false) => ({ planDate: day(n), focus: 5 as const, note: '', qiyamNothing: false, completedAt: new Date(0), ...(caught && { caughtUpAt: new Date(0) }) });
+  const h: History = { input: input(2), plans: [], reflections: [r(0), r(1, true), r(2)], lib: { activities: [], entries: [] } };
+  expect(marks(reflectStreak(h))).toEqual(['done', 'freeze', 'done']); // day 1 caught up: a miss, the freeze holds it
+  expect(reflectStreak(h).count).toBe(2);
+  expect(badges(h).find((b) => b.id === 'focus-5')!.earned).toBe(false); // only 2 of the three 5/5 nights count
+  expect(streakNote(h, 'Reflect', day(1)).mark).toBe('freeze');
 });

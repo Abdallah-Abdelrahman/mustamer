@@ -8,7 +8,7 @@ import { badges, BADGES, loadHistory, type BadgeStatus } from '../core/badges';
 import { addDays, formatMin, isFinal, localDate, weekday, weekStart, type PlanDate } from '../core/calendar';
 import { highlightOf } from '../core/plan';
 import { prayerTimes } from '../core/prayer';
-import { dueReview, firstDay, historyFrom, historyNeedsPage, reviewCounts, reviewWeekStart } from '../core/reflect';
+import { catchUpOpen, catchUpUntil, dueReview, firstDay, historyDays, historyFrom, historyNeedsPage, reflectTimeOf, reviewCounts, reviewWeekStart, type HistoryDay } from '../core/reflect';
 import { ActionTab } from './DayTabs';
 import { repo } from './db';
 import { Btn, EmptyState, Header, Kicker, Sheet, TAB_INSET } from './kit';
@@ -57,20 +57,14 @@ export function badgeStatuses(): BadgeStatus[] {
   return h ? badges(h, repo.badges()) : BADGES.map((b) => ({ ...b, progress: 0, earned: false }));
 }
 
-// One history row per night, newest first: every Reflect, plus rest days [D22].
-function nights(from: PlanDate, to: PlanDate) {
-  const reflections = repo.reflections(from, to);
-  const rest = repo.restDays().filter((d) => d >= from && d <= to);
-  const plans = repo.plans(from, to);
-  return [...new Set([...reflections.map((r) => r.planDate), ...rest])]
-    .sort()
-    .reverse()
-    .map((date) => {
-      const plan = plans.find((p) => p.date === date);
-      return { date, reflection: reflections.find((r) => r.planDate === date), rest: rest.includes(date), highlight: plan && highlightOf(plan) };
-    });
-}
-type Night = ReturnType<typeof nights>[number];
+const fajrOf = (d: PlanDate) => {
+  const st = repo.settings()!;
+  return prayerTimes(d, st.coordinates, st.prayerMethod).fajr;
+};
+// Q98 (D22): one history row per day with a plan, a Reflect or a rest day, newest first; core decides Catch up.
+const nights = (from: PlanDate, to: PlanDate) =>
+  historyDays(from, to, { plans: repo.plans(from, to), reflections: repo.reflections(from, to), rest: repo.restDays() }, { now: new Date(), timeZone: systemClock.timeZone, fajrOf });
+type Night = HistoryDay;
 
 const Dots = ({ n }: { n: number }) => (
   <View accessibilityLabel={`Focus ${n} of 5`} style={{ flexDirection: 'row', gap: 4 }}>
@@ -88,31 +82,58 @@ const result = (n: Pick<Night, 'rest' | 'highlight'>) =>
       ? { Icon: Check, color: C.green, label: 'Done' }
       : { Icon: X, color: C.red, label: 'Not done' };
 
-// F34 WK-1: result icon, day and date, the note (or the Highlight), focus dots, chevron.
-function NightRow({ n, onPress }: { n: Night; onPress: () => void }) {
+// F34 WK-1: result icon, day and date, the note (or the Highlight), focus dots, chevron. A caught-up night reads
+// "Caught up · note" (F91). F88 WK-8: no Reflect yet: a dashed moon, purple for tonight ("Today · Reflect at
+// 21:30"); a past one reads "No Reflect" with Catch up while open, then its Highlight result (F91 WK-8b).
+function NightRow({ n, onPress, onCatchUp }: { n: Night; onPress: () => void; onCatchUp: () => void }) {
   const { Icon, color } = result(n);
   const [day, ...date] = dayTitle(n.date).split(' ');
+  const missed = !n.reflection && !n.rest;
+  const sub = n.tonight
+    ? `Today · Reflect at ${reflectTimeOf(n.date, repo.settings()!)}`
+    : missed
+      ? ['No Reflect', !n.catchUp && n.highlight?.title].filter(Boolean).join(' · ')
+      : n.reflection?.caughtUpAt
+        ? ['Caught up', n.reflection.note || n.highlight?.title].filter(Boolean).join(' · ')
+        : n.reflection?.note || n.highlight?.title || (n.rest ? 'Rest day' : '');
   return (
     <Pressable accessibilityRole="button" onPress={onPress} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 12, borderTopWidth: 1, borderTopColor: C.s2 }}>
-      <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: `${color}26`, alignItems: 'center', justifyContent: 'center' }}>
-        <Icon size={18} color={color} />
-      </View>
+      {missed ? (
+        <View style={{ width: 36, height: 36, borderRadius: 18, borderWidth: 1.5, borderStyle: 'dashed', borderColor: n.tonight ? C.purple : C.muted, alignItems: 'center', justifyContent: 'center' }}>
+          <Moon size={16} color={n.tonight ? C.purple : C.muted} />
+        </View>
+      ) : (
+        <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: `${color}26`, alignItems: 'center', justifyContent: 'center' }}>
+          <Icon size={18} color={color} />
+        </View>
+      )}
       <View style={{ flex: 1, gap: 2 }}>
         <Text style={[s.body, { fontSize: 15 }]}>
           <Text style={{ fontWeight: '700' }}>{day}</Text> <Text style={{ color: C.muted }}>{date.join(' ')}</Text>
         </Text>
         <Text numberOfLines={1} style={[s.body, { color: C.muted }]}>
-          {n.reflection?.note || n.highlight?.title || (n.rest ? 'Rest day' : '')}
+          {sub}
         </Text>
       </View>
       {n.reflection && <Dots n={n.reflection.focus} />}
-      <ChevronRight size={16} color={C.faint} />
+      {missed && n.catchUp && (
+        <Pressable accessibilityRole="button" accessibilityLabel={`Catch up ${dayTitle(n.date)}`} onPress={onCatchUp} style={{ backgroundColor: C.purple, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 7 }}>
+          <Text style={{ color: '#ffffff', fontWeight: '700', fontSize: 14 }}>Catch up</Text>
+        </Pressable>
+      )}
+      {missed && !n.tonight && !n.catchUp && (
+        <View style={[s.row, { gap: 4 }]}>
+          <Star size={14} color={color} />
+          <Text style={{ color, fontSize: 14 }}>{result(n).label.toLowerCase()}</Text>
+        </View>
+      )}
+      {!(missed && n.catchUp) && <ChevronRight size={16} color={C.faint} />}
     </Pressable>
   );
 }
 
 // F34 WK-1: one week of nights, newest first, under its range and that week's Highlight rate from core ("3 of 5").
-function WeekGroup({ ws, today, nights: list, openDates, open }: { ws: PlanDate; today: PlanDate; nights: Night[]; openDates: PlanDate[]; open: (d: PlanDate) => void }) {
+function WeekGroup({ ws, today, nights: list, openDates, open, onCatchUp }: { ws: PlanDate; today: PlanDate; nights: Night[]; openDates: PlanDate[]; open: (d: PlanDate) => void; onCatchUp: (d: PlanDate) => void }) {
   const hl = loadKpis(ws, ws === weekStart(today) ? today : addDays(ws, 6), openDates).highlight;
   return (
     <>
@@ -125,7 +146,7 @@ function WeekGroup({ ws, today, nights: list, openDates, open }: { ws: PlanDate;
       </View>
       <View style={{ backgroundColor: C.s1, borderRadius: R.card, overflow: 'hidden', marginTop: -1 }}>
         {list.map((n) => (
-          <NightRow key={n.date} n={n} onPress={() => open(n.date)} />
+          <NightRow key={n.date} n={n} onPress={() => open(n.date)} onCatchUp={() => onCatchUp(n.date)} />
         ))}
       </View>
     </>
@@ -133,12 +154,15 @@ function WeekGroup({ ws, today, nights: list, openDates, open }: { ws: PlanDate;
 }
 
 // F68 WK-5: one past date, read-only. That night's Reflect, then what happened, as in Action.
-function PastDay({ date, today, back }: { date: PlanDate; today: PlanDate; back: () => void }) {
+// F89 WK-5b (Q97 A): a night without a Reflect has a Catch up card on top instead, until its window closes.
+function PastDay({ date, today, back, onCatchUp }: { date: PlanDate; today: PlanDate; back: () => void; onCatchUp: () => void }) {
   const plan = planOf(date);
   const reflection = repo.reflections(date, date)[0];
   const highlight = highlightOf(plan);
   const qiyam = repo.qiyam(date, date);
-  const res = result({ rest: repo.restDays().includes(date), highlight });
+  const rest = repo.restDays().includes(date);
+  const res = result({ rest, highlight });
+  const open = !reflection && !rest && catchUpOpen(date, new Date(), systemClock.timeZone, fajrOf);
   return (
     <ScrollView style={{ backgroundColor: C.bg }} contentContainerStyle={[s.screen, { paddingBottom: TAB_INSET }]}>
       <View>
@@ -148,6 +172,16 @@ function PastDay({ date, today, back }: { date: PlanDate; today: PlanDate; back:
         </Pressable>
         <Text style={s.title}>{dayTitle(date)}</Text>
       </View>
+      {open ? (
+        <View style={{ backgroundColor: C.purple_dim, borderWidth: 1, borderColor: C.purple, borderRadius: R.card, padding: 16, gap: 6 }}>
+          <View style={[s.row, { gap: 6 }]}>
+            <Moon size={18} color={C.purple} />
+            <Text style={[s.section, { color: C.purple }]}>No Reflect that night</Text>
+          </View>
+          <Text style={[s.body, { color: C.muted }]}>{`Catch up until ${dayTitle(catchUpUntil(date))}. It saves reasons, your rating, focus and Qiyam. The streak stays as it is.`}</Text>
+          <Btn small kind="purple" title="Catch up" onPress={onCatchUp} style={{ alignSelf: 'flex-start', marginTop: 6 }} />
+        </View>
+      ) : (
       <View style={[s.card, { padding: 16, gap: 10 }]}>
         <View style={[s.row, { justifyContent: 'space-between' }]}>
           <View style={[s.row, { gap: 6 }]}>
@@ -174,6 +208,7 @@ function PastDay({ date, today, back }: { date: PlanDate; today: PlanDate; back:
           <Text style={[s.body, { color: C.muted }]}>{qiyam.length ? qiyam.map((q) => (q.minutes ? `${q.title} ${formatMin(q.minutes)}` : q.title)).join(', ') : 'Nothing'}</Text>
         </View>
       </View>
+      )}
       <Kicker>What happened</Kicker>
       <ActionTab day={{ date, plan, today, save: () => undefined }} readOnly />
     </ScrollView>
@@ -185,7 +220,8 @@ function PastDay({ date, today, back }: { date: PlanDate; today: PlanDate; back:
 // F81: the title picks another week (its KPIs and nights); F80, F82: a KPI row pushes its chart.
 // F34: pages also load by themselves until the list fills the screen or day 1 is in, so no touch is needed.
 // Re-renders on `version` (app refresh) without remounting, so an open sheet survives [F9].
-export default function Week({ onMenu }: { onMenu: () => void; version: number }) {
+// F88 WK-8: a missed night's Catch up opens Reflect for it (`onCatchUp`, Q97 A).
+export default function Week({ onMenu, onCatchUp }: { onMenu: () => void; onCatchUp: (date: PlanDate) => void; version: number }) {
   const [, bump] = useState(0);
   const [reviewing, setReviewing] = useState(false);
   const [past, setPast] = useState<PlanDate>();
@@ -216,7 +252,7 @@ export default function Week({ onMenu }: { onMenu: () => void; version: number }
   const fill = () => more(weeks) && historyNeedsPage(today, weeks, first, size.current.content, size.current.screen) && setWeeks(nextPage(weeks));
   const k = loadKpis(ws, current ? today : addDays(ws, 6), open);
 
-  if (past) return <PastDay date={past} today={today} back={() => setPast(undefined)} />;
+  if (past) return <PastDay date={past} today={today} back={() => setPast(undefined)} onCatchUp={() => onCatchUp(past)} />;
   if (chart) return <KpiScreen id={chart} k={k} ws={ws} today={today} back={() => setChart(undefined)} />;
   return (
     <ScrollView
@@ -262,7 +298,12 @@ export default function Week({ onMenu }: { onMenu: () => void; version: number }
       )}
 
       {groups.length ? (
-        groups.map((g) => <WeekGroup key={g} ws={g} today={today} nights={history.filter((n) => weekStart(n.date) === g)} openDates={open} open={setPast} />)
+        <>
+          {groups.map((g) => (
+            <WeekGroup key={g} ws={g} today={today} nights={history.filter((n) => weekStart(n.date) === g)} openDates={open} open={setPast} onCatchUp={onCatchUp} />
+          ))}
+          {history.some((n) => n.catchUp) && <Text style={[s.body, { color: C.muted }]}>Catch up stays open for 2 days after the night you missed.</Text>}
+        </>
       ) : (
         // F61: first days
         <>
