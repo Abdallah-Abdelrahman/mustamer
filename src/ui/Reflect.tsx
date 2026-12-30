@@ -625,7 +625,8 @@ function TomorrowStep({ draft, ctx, set }: StepProps) {
 }
 
 // F31 RF-7: the most recent Sat-Fri week, or this week on Friday: the Week tab's KPI card, then what was not
-// done and why, then what went well and what to change from the Highlight ratings (Q94 C) [S51, S53, D22, D35].
+// done and why, then what went well and what to change from the week's Highlights, the change in orange (Q102)
+// [S51, S53, D22, D35].
 function ReviewStep({ draft }: StepProps) {
   const ws = reviewWeekStart(draft.date);
   const fri = addDays(ws, 6);
@@ -634,11 +635,11 @@ function ReviewStep({ draft }: StepProps) {
   const st = weeklyStats({ weekStart: ws, until: fri, openDates: [], plans, qiyam: [], rest: new Set(repo.restDays()) });
   const reasons = Object.entries(st.skipsByReason).sort((a, b) => b[1] - a[1]);
   const night = { plan: draft.plan, focus: draft.focus, highlightRating: draft.highlightRating };
-  const b = loadBreakdown(draft.date, night); // Q94 C: the same 4-week gate as F87
+  const b = loadBreakdown(ws, fri, [], night); // Q102: the review week only, as F87
   const parts = [
     reasons.length > 0 && ['Not done, by reason', reasons.map(([r, n]) => `${cap(r)} ${n}`).join(' · ')],
-    b?.well && ['What went well', b.well],
-    b?.change && ['What to change', b.change],
+    b.well && ['What went well', b.well],
+    b.change && ['What to change', b.change],
   ].filter((x): x is string[] => !!x);
   return (
     <>
@@ -647,7 +648,7 @@ function ReviewStep({ draft }: StepProps) {
         <View style={[s.card, { padding: 16, gap: 6 }]}>
           {parts.map(([title, text], n) => (
             <View key={title} style={{ gap: 4, marginTop: n ? 8 : 0 }}>
-              <Kicker>{title}</Kicker>
+              <Kicker color={title === 'What to change' ? C.orange : undefined}>{title}</Kicker>
               <Text style={[s.body, { fontSize: 16 }]}>{text}</Text>
             </View>
           ))}

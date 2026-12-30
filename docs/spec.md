@@ -120,10 +120,10 @@ Mustamer is a personal iPhone app based on the *Make Time* method: Highlight, th
     - skips grouped by reason
     - my most-skipped tasks
     - planned vs actual time
-    - my Highlight hit rate and its average rating (1 to 3) [Q93]
+    - my Highlight hit rate (no overall average: different Highlights don't average) [Q103]
     - tasks moved 3 or more times
     - Qiyam: nights with anything recorded ("3 of 7") and time per activity [D57, D60]
-    - what went well and what to change: the best and the worst activity and prayer window from the last 4 weeks of Highlight ratings, once there are 8 or more spanning 4 weeks [Q94 C]
+    - what went well and what to change, from this week's Highlights: the best rated activity and the best window by done rate; a Highlight missed 3 or more times in a row in one window is always named, with the best window to try instead [Q102]
     so that I can adjust next week's templates [D22].
 54. As the user, I want to open the Week tab at any time to see this week's numbers so far, so that I don't have to wait until Friday.
 54b. As the user, I want every day from day 1 to today in the Week history, a missed night too (dashed moon, "No Reflect", its Highlight result, or "Catch up" while its window is open; today reads "Today · Reflect at HH:MM"), so that no day silently disappears. A tap opens the day read-only [D22, Q98].
@@ -260,7 +260,7 @@ The design aim is one deep, pure TypeScript **core** that holds every rule. Plat
    - Earned once in v1 (proposal).
    - A newly earned badge is queued for the celebration at the end of that evening's Reflect [D32]. Badges earned on days the app wasn't opened are celebrated on the next open.
 9. **Weekly stats** (in core, pure): the D22 metrics for one Saturday-to-Friday week, plus Qiyam nights with any entry ("n of 7") and Qiyam minutes per activity [D57, D60]. Qiyam entries are excluded from planned-vs-actual and skip stats.
-   - **Highlight rating** [Q93, Q94]: the tile reads "3 of 5 · avg 2.6" and "Last week 4 of 5 · 2.1" (same weekday rule); the average is over the done Highlights with a rating, to 1 decimal. The chart is yes/no; a tapped day shows its rating word. `highlightBreakdown(history, today)` averages the last 4 weeks by activity and by the prayer window the Highlight started in (Fajr to Dhuhr, Dhuhr to Asr, Asr to Maghrib, Maghrib to Isha, after Isha). It shows once the ratings number 8 or more and the oldest is in the first of the 4 weeks. Rows need 2 ratings, top 3 per group. It also gives the review's "what went well" and "what to change" sentences, each left out with no clear best or worst.
+   - **Highlight breakdown** [Q101-Q105]: the tile reads "3 of 5 days" and "Last week 4 of 5" (same weekday rule), with no average. The chart is yes/no; a tapped day shows its rating word. `highlightBreakdown(week input)` covers the viewed week only (Sat to Fri, or Sat to today; rest and open days left out), reset each week. Every Highlight, done or not, counts in its activity row ("done X of Y", then the average rating when it has 2 or more that week) and its time-of-day row (the prayer window it started in, or was planned in: Fajr to Dhuhr, Dhuhr to Asr, Asr to Maghrib, Maghrib to Isha, after Isha; "done X of Y" only). Done under half shows orange. Rows sort by done rate, then count; all are listed. The review's "what went well" names the best rated activity and the best window; "what to change" names a run of 3 or more missed Highlight days in one window (rest days don't break it), else the worst rated activity. A sentence with nothing to say is left out.
 10. **Repository** (adapter): SQLite with versioned migrations. The core talks to it only through a repository interface, so tests can use an in-memory version.
 11. **Sound library** (adapter): built-ins S1-S6 and C2 are bundled as `.caf` (IMA4 or linear PCM) [D49]. Imported sounds go through the native module, with a name, length and ID stored in SQLite [D46].
     - The module converts with AVAssetReader/Writer to IMA4 or linear PCM `.caf`, trimmed to 29.5 s. iOS silently falls back to the default sound for AAC or for exactly 30 s.
