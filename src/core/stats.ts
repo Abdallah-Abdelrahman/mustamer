@@ -228,7 +228,9 @@ const WINDOWS: Record<Window, { label: string; when: string; best: string }> = {
 };
 const PRAYER_WINDOW: Record<string, Window> = { 'prayer-fajr': 'fajr', 'prayer-dhuhr': 'dhuhr', 'prayer-jumuah': 'dhuhr', 'prayer-asr': 'asr', 'prayer-maghrib': 'maghrib', 'prayer-isha': 'isha' };
 // rating: the activity's average from 2 ratings that week; a window never has one.
-export type BreakdownRow = { key: string; name: string; done: number; count: number; rating?: number };
+// Q110 (F87, F95): the rating counts (Beyond, As planned, Fell short) only once the row has a rating; `late` (started
+// more than 5 min after its time) only once one started; `tookMin` the average actual time of the done ones.
+export type BreakdownRow = { key: string; name: string; done: number; count: number; rating?: number; beyond?: number; asPlanned?: number; short?: number; late?: number; tookMin?: number };
 export type HighlightBreakdown = { activities: BreakdownRow[]; windows: BreakdownRow[]; best?: string; well?: string; change?: string };
 
 // The window from that day's prayer times; before Fajr (Qiyam) reads as after Isha.
@@ -250,7 +252,17 @@ function rows(days: Day[], keyOf: (d: Day) => string | undefined, nameOf: (d: Da
   return [...out]
     .map(([k, ds]) => {
       const r = ds.flatMap((d) => d.rating ?? []);
-      return { key: k, name: nameOf(ds[0]), done: ds.filter((d) => d.done).length, count: ds.length, rating: rated && r.length >= 2 ? mean(r) : undefined };
+      const of = (n: HighlightRating) => (r.length ? r.filter((x) => x === n).length : undefined);
+      const started = ds.flatMap((d) => lateMin(d.item) ?? []);
+      const took = mean(ds.filter((d) => d.done && d.item.actualStart && d.item.actualEnd).map((d) => (+d.item.actualEnd! - +d.item.actualStart!) / MIN));
+      return {
+        key: k,
+        name: nameOf(ds[0]),
+        done: ds.filter((d) => d.done).length,
+        count: ds.length,
+        ...(rated ? { rating: r.length >= 2 ? mean(r) : undefined, beyond: of(3), asPlanned: of(2), short: of(1) } : { late: started.length ? started.filter((m) => m > ON_TIME_MIN).length : undefined }),
+        tookMin: took === undefined ? undefined : Math.round(took),
+      };
     })
     .sort((a, b) => b.done / b.count - a.done / a.count || b.count - a.count);
 }

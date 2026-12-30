@@ -189,6 +189,24 @@ describe('Highlight ratings, week by week [Q101-Q105, D22, D27, D35]', () => {
     expect(b.change).toBe('Your Highlight after Isha was missed 3 times in a row. Try it before Dhuhr, where you got it done 2 of 2.');
   });
 
+  test('table columns (Q110): rating counts, late starts, average time taken; empty when there is nothing to count', () => {
+    const input = data(week);
+    // Thursday's C11y started 10 min late and took 30min.
+    input.plans = input.plans.map((p) => (p.date === day(5) ? plan(day(5), [...prayers(day(5)), done(day(5), 'C11y', '09:00', 10, { isHighlight: true, activityId: 'C11y', actualEnd: at(day(5), '09:40') })]) : p));
+    const b = highlightBreakdown(input);
+    const cols = (rows: BreakdownRow[]) => rows.map((r) => [r.name, r.beyond, r.asPlanned, r.short, r.late, r.tookMin]);
+    expect(cols(b.activities)).toEqual([
+      ['C11y', 1, 1, 0, undefined, 45],
+      ['Read', 1, 0, 0, undefined, 60],
+      ['Quoriam', undefined, undefined, undefined, undefined, undefined],
+    ]);
+    expect(cols(b.windows)).toEqual([
+      ['Fajr to Dhuhr', undefined, undefined, undefined, 1, 45],
+      ['Dhuhr to Asr', undefined, undefined, undefined, 0, 60],
+      ['After Isha', undefined, undefined, undefined, undefined, undefined],
+    ]);
+  });
+
   test('so far: open days left out; the next week starts empty', () => {
     expect(shown(highlightBreakdown(data(week, { until: day(2), openDates: [day(2)] })).activities)).toEqual([['C11y', 1, 1, undefined], ['Quoriam', 0, 1, undefined]]);
     const next = highlightBreakdown(data(week, { weekStart: day(7), until: day(13) }));

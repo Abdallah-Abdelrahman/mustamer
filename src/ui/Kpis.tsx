@@ -1,12 +1,12 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react-native';
 import { useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
-import Svg, { Circle, Line, Path, Rect, Text as SvgText } from 'react-native-svg';
+import Svg, { Circle, Defs, Line, LinearGradient, Path, Rect, Stop, Text as SvgText } from 'react-native-svg';
 import { systemClock } from '../adapters/systemClock';
 import { addDays, formatMin, pickerMonth, weekday, weekStart, WEEKDAYS, type PlanDate } from '../core/calendar';
 import type { DayPlan } from '../core/plan';
 import type { Reflection } from '../core/repository';
-import { dayDetail, highlightBreakdown, weekKpis, yAxis, type HighlightBreakdown, type KpiDay, type KpiId, type WeekKpis } from '../core/stats';
+import { dayDetail, highlightBreakdown, weekKpis, yAxis, type BreakdownRow, type HighlightBreakdown, type KpiDay, type KpiId, type WeekKpis } from '../core/stats';
 import { repo } from './db';
 import { DAY_NAMES } from './fields';
 import { Kicker, Sheet, TAB_INSET } from './kit';
@@ -311,29 +311,107 @@ export function KpiScreen({ id, k, ws, today, openDates, back }: { id: KpiId; k:
   );
 }
 
-// F87 WK-6d (Q101-Q105): below the Highlight chart, the viewed week by activity ("done X of Y", then the rating in
-// gold from 2 ratings) and by time of day (done only). The done text is orange under half. Core decides the rows.
+// F87 WK-6d, F95 WK-6e (Q101-Q105, Q110): below the Highlight chart, the viewed week as two tables, by activity and
+// by time of day. The name column stays put; the other columns scroll sideways together in one strip, so both
+// tables share the offset. A fade on the right while there's more; a shadow on the names once scrolled.
+// Every row has a fixed height on both sides, so the lines run straight across. Core decides the rows.
+const NAME_W = 112;
+const COL_W = 62;
+const HEAD_H = 36;
+const ROW_H = 44;
+const GAP = 20;
+type Col = { title: string; width?: number; text: (r: BreakdownRow) => string | undefined; color?: (r: BreakdownRow) => string };
+const count = (n?: number) => n?.toString();
+const DONE: Col = { title: 'Done', text: (r) => `${r.done} of ${r.count}`, color: (r) => (r.done * 2 < r.count ? C.orange : C.text) };
+const TOOK: Col = { title: 'Took', width: 80, text: (r) => (r.tookMin === undefined ? undefined : formatMin(r.tookMin)) };
+const BY_ACTIVITY: Col[] = [
+  DONE,
+  { title: 'Rating', text: (r) => r.rating?.toFixed(1), color: () => C.gold },
+  { title: 'Beyond', text: (r) => count(r.beyond) },
+  { title: 'Planned', text: (r) => count(r.asPlanned) },
+  { title: 'Short', text: (r) => count(r.short) },
+  TOOK,
+];
+const BY_TIME: Col[] = [DONE, { title: 'Late', text: (r) => count(r.late) }, TOOK];
+
 function Breakdown({ b }: { b: HighlightBreakdown }) {
-  const group = (title: string, rows: HighlightBreakdown['activities'], rated: boolean) => (
-    <>
-      <View style={[s.row, { justifyContent: 'space-between' }]}>
-        <Kicker>{title}</Kicker>
-        {rated && <Kicker>Done, rating</Kicker>}
-      </View>
-      {rows.map((r, n) => (
-        <View key={r.key} style={[s.row, { flexWrap: 'nowrap', gap: 10, paddingVertical: 10, borderTopWidth: n ? 1 : 0, borderTopColor: C.s2 }]}>
-          <Text style={[s.body, { fontSize: 16, flex: 1 }]}>{r.name}</Text>
-          <Text style={[s.body, { fontSize: 16, color: r.done * 2 < r.count ? C.orange : C.muted }]}>{`done ${r.done} of ${r.count}`}</Text>
-          {rated && <Text style={[s.body, { fontSize: 16, color: C.gold, fontWeight: '700', minWidth: 30, textAlign: 'right' }]}>{r.rating?.toFixed(1) ?? ''}</Text>}
-        </View>
-      ))}
-    </>
-  );
+  const [x, setX] = useState(0);
+  const [w, setW] = useState(0);
+  const [contentW, setContentW] = useState(0);
+  const groups = (
+    [
+      ['By activity', b.activities, BY_ACTIVITY],
+      ['By time of day', b.windows, BY_TIME],
+    ] as const
+  ).filter(([, rows]) => rows.length > 0);
+  const line = { borderBottomWidth: 1, borderBottomColor: C.s2 };
+  const cell = (height: number, width?: number) => [line, { height, width, justifyContent: 'center' as const }];
   return (
-    <>
-      {b.activities.length > 0 && group('By activity', b.activities, true)}
-      {b.windows.length > 0 && group('By time of day', b.windows, false)}
-    </>
+    <View style={{ flexDirection: 'row' }}>
+      <View style={[{ width: NAME_W, backgroundColor: C.s1, zIndex: 1, gap: GAP }, x > 0 && { shadowColor: '#000', shadowOpacity: 0.5, shadowRadius: 6, shadowOffset: { width: 4, height: 0 } }]}>
+        {groups.map(([title, rows]) => (
+          <View key={title}>
+            <View style={cell(HEAD_H)}>
+              <Text numberOfLines={1} style={s.kicker}>
+                {title}
+              </Text>
+            </View>
+            {rows.map((r) => (
+              <View key={r.key} style={cell(ROW_H)}>
+                <Text numberOfLines={1} style={[s.body, { fontSize: 16, paddingRight: 8 }]}>
+                  {r.name}
+                </Text>
+              </View>
+            ))}
+          </View>
+        ))}
+      </View>
+      <View style={{ flex: 1 }}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          scrollEventThrottle={16}
+          onScroll={(e) => setX(e.nativeEvent.contentOffset.x)}
+          onLayout={(e) => setW(e.nativeEvent.layout.width)}
+          onContentSizeChange={(cw) => setContentW(cw)}
+          contentContainerStyle={{ gap: GAP, flexDirection: 'column' }}
+        >
+          {groups.map(([title, rows, cols]) => (
+            <View key={title}>
+              <View style={{ flexDirection: 'row' }}>
+                {cols.map((c) => (
+                  <View key={c.title} style={[cell(HEAD_H, c.width ?? COL_W), { alignItems: 'flex-end' }]}>
+                    <Kicker>{c.title}</Kicker>
+                  </View>
+                ))}
+              </View>
+              {rows.map((r) => (
+                <View key={r.key} style={{ flexDirection: 'row' }}>
+                  {cols.map((c) => (
+                    <View key={c.title} style={[cell(ROW_H, c.width ?? COL_W), { alignItems: 'flex-end' }]}>
+                      <Text numberOfLines={1} style={[s.body, { fontSize: 16, color: c.color?.(r) ?? C.text, fontWeight: c.title === 'Rating' ? '700' : undefined }]}>
+                        {c.text(r) ?? ''}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              ))}
+            </View>
+          ))}
+        </ScrollView>
+        {x + w < contentW - 1 && (
+          <Svg pointerEvents="none" width={28} height="100%" style={{ position: 'absolute', right: 0, top: 0, bottom: 0 }}>
+            <Defs>
+              <LinearGradient id="fade" x1="0" y1="0" x2="1" y2="0">
+                <Stop offset="0" stopColor={C.s1} stopOpacity={0} />
+                <Stop offset="1" stopColor={C.s1} stopOpacity={1} />
+              </LinearGradient>
+            </Defs>
+            <Rect width="100%" height="100%" fill="url(#fade)" />
+          </Svg>
+        )}
+      </View>
+    </View>
   );
 }
 
