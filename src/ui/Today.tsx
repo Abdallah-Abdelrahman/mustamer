@@ -1,6 +1,6 @@
 import * as Haptics from 'expo-haptics';
 import { Calendar, Clock, Flame, Menu, Moon, Snowflake, Sparkles, Star, X } from 'lucide-react-native';
-import { Fragment, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Pressable, ScrollView, Switch, Text, useWindowDimensions, View, type ScrollViewInstance } from 'react-native';
 import { GestureDetector, useNativeGesture, usePanGesture, type PanGesture } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
@@ -10,6 +10,7 @@ import { applyEvent, dueState } from '../core/actions';
 import { highlightStreak, loadHistory, reflectStreak, streakNote, type StreakNote } from '../core/badges';
 import { reflectBar, reflectTimeOf } from '../core/reflect';
 import { addDays, atLocal, formatMin, isFinal, localDate, WEEKDAYS, weekday, weekStart, type PlanDate } from '../core/calendar';
+import { autoScrollStep, dropTarget, type RowBox } from '../core/drag';
 import { highlightOf, overlaps, swapItems, swappable, syncTemplate, undoSwap, type DayPlan, type PlanContext, type PlanItem } from '../core/plan';
 import { prayerTimes } from '../core/prayer';
 import type { Mark } from '../core/streaks';
@@ -21,7 +22,9 @@ import { HighlightSheet, SwapSheet, TaskSheet } from './TaskSheet';
 import { C, R, s } from './theme';
 
 const TABS = ['Plan', 'Action', 'Review'] as const;
-type TabProps = { day: Day; onTemplates: () => void; onTomorrow?: () => void; onDrag?: (on: boolean) => void };
+type TabProps = { day: Day; onTemplates: () => void; onTomorrow?: () => void; onDrag?: (on: boolean) => void; scroll?: RefObject<Scroller> };
+// F92 (D80): the Plan page's vertical scroll, for auto-scroll while a task is lifted: offset, viewport and content height.
+type Scroller = { view: ScrollViewInstance | null; y: number; h: number; content: number };
 
 export const dayTitle = (d: PlanDate) => new Date(`${d}T12:00:00`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '');
 
@@ -60,7 +63,8 @@ export default function Today({ edge, onMenu, onReflect, onTemplates }: { edge: 
   const { width } = useWindowDimensions();
   const pager = useRef<ScrollViewInstance>(null);
   const [tab, setTab] = useState(0);
-  const [dragging, setDragging] = useState(false); // F92: a lifted task holds the page still
+  const [dragging, setDragging] = useState(false); // F92: a lifted task holds the pager; the page only auto-scrolls
+  const planScroll = useRef<Scroller>({ view: null, y: 0, h: 0, content: 0 });
   const pagerGesture = useNativeGesture({ requireToFail: edge });
   const now = new Date();
   const today = localDate(now, systemClock.timeZone); // between midnight and Fajr this is already the new date [D52]
@@ -130,8 +134,21 @@ export default function Today({ edge, onMenu, onReflect, onTemplates }: { edge: 
             onMomentumScrollEnd={(e) => setTab(Math.round(e.nativeEvent.contentOffset.x / width))}
           >
             {PAGES.map((Tab, i) => (
-              <ScrollView key={i} style={{ width }} scrollEnabled={!dragging} contentContainerStyle={{ padding: 16, paddingBottom: TAB_INSET, gap: 10 }} keyboardShouldPersistTaps="handled">
-                <Tab day={day} onTemplates={onTemplates} onTomorrow={() => setDate(addDays(today, 1))} onDrag={setDragging} />
+              <ScrollView
+                key={i}
+                style={{ width }}
+                scrollEnabled={!dragging}
+                contentContainerStyle={{ padding: 16, paddingBottom: TAB_INSET, gap: 10 }}
+                keyboardShouldPersistTaps="handled"
+                {...(i === 0 && {
+                  ref: (v: ScrollViewInstance | null) => void (planScroll.current.view = v),
+                  scrollEventThrottle: 16,
+                  onScroll: (e: { nativeEvent: { contentOffset: { y: number } } }) => void (planScroll.current.y = e.nativeEvent.contentOffset.y),
+                  onLayout: (e: { nativeEvent: { layout: { height: number } } }) => void (planScroll.current.h = e.nativeEvent.layout.height),
+                  onContentSizeChange: (_w: number, h: number) => void (planScroll.current.content = h),
+                })}
+              >
+                <Tab day={day} onTemplates={onTemplates} onTomorrow={() => setDate(addDays(today, 1))} onDrag={setDragging} scroll={planScroll} />
               </ScrollView>
             ))}
           </ScrollView>
@@ -331,39 +348,75 @@ export function HighlightCard({ item, onPress, state }: { item: PlanItem; onPres
 
 // F92 TD-15 (D80): a long-press (about 300 ms, a light tap) lifts the row: gold border, shadow, a little larger.
 // Let go over another task to swap (`onDrop` says whether it landed); anywhere else it springs back.
-function DragRow({ enabled, onLayout, onLift, onMove, onDrop, children }: { enabled: boolean; onLayout: (y: number, h: number) => void; onLift: () => void; onMove: (dy: number) => void; onDrop: () => boolean; children: ReactNode }) {
+// The layout is read on the outer plain view: the gesture detector moves its child to (0, 0), so the inner
+// view's onLayout said y 0 for every row [T47]. Held near the top or bottom edge, the page scrolls and the row
+// stays under the finger; `onMove` gets the shift in content coordinates.
+function DragRow({ enabled, scroll, onLayout, onLift, onMove, onDrop, children }: { enabled: boolean; scroll?: RefObject<Scroller>; onLayout: (y: number, h: number) => void; onLift: () => void; onMove: (dy: number) => void; onDrop: () => boolean; children: ReactNode }) {
   const y = useSharedValue(0);
   const up = useSharedValue(0);
+  const ref = useRef({ held: false, dy: 0, finger: 0, top: 0, base: 0, at: 0, frame: 0 }); // `at`: scroll offset now
+  useEffect(() => {
+    const live = ref.current;
+    return () => {
+      live.held = false;
+      cancelAnimationFrame(live.frame);
+    };
+  }, []);
+  const shift = () => {
+    const live = ref.current;
+    const d = live.dy + live.at - live.base;
+    y.value = d;
+    onMove(d);
+  };
+  const tick = () => {
+    const sc = scroll?.current;
+    const live = ref.current;
+    if (!live.held) return;
+    const step = sc?.view ? autoScrollStep(live.finger - live.top, sc.h, sc.content, live.at) : 0;
+    if (step) {
+      live.at += step;
+      sc!.view!.scrollTo({ y: live.at, animated: false });
+      shift();
+    }
+    live.frame = requestAnimationFrame(tick);
+  };
   const pan = usePanGesture({
     enabled,
     activateAfterLongPress: 300,
     runOnJS: true,
-    onActivate: () => {
+    onActivate: (e) => {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
       up.value = withTiming(1, { duration: 120 });
+      const live = ref.current;
+      const at = scroll?.current.y ?? 0;
+      Object.assign(live, { held: true, dy: 0, finger: e.absoluteY, base: at, at });
+      // The edge check starts once the page's place on screen is known.
+      scroll?.current.view?.measureInWindow((_x, top) => {
+        live.top = top;
+        live.frame = requestAnimationFrame(tick);
+      });
       onLift();
     },
     onUpdate: (e) => {
-      y.value = e.translationY;
-      onMove(e.translationY);
+      Object.assign(ref.current, { dy: e.translationY, finger: e.absoluteY });
+      shift();
     },
     onDeactivate: () => {
+      ref.current.held = false;
+      cancelAnimationFrame(ref.current.frame);
       const landed = onDrop();
       up.value = withTiming(0, { duration: 120 });
       y.value = landed ? 0 : withSpring(0);
     },
   });
-  const style = useAnimatedStyle(() => ({
-    zIndex: up.value > 0 ? 1 : 0,
-    transform: [{ translateY: y.value }, { scale: 1 + 0.03 * up.value }],
-    shadowOpacity: 0.5 * up.value,
-  }));
+  const outer = useAnimatedStyle(() => ({ zIndex: up.value > 0 ? 1 : 0 }));
+  const style = useAnimatedStyle(() => ({ transform: [{ translateY: y.value }, { scale: 1 + 0.03 * up.value }], shadowOpacity: 0.5 * up.value }));
   return (
-    <GestureDetector gesture={pan}>
-      <Animated.View onLayout={(e) => onLayout(e.nativeEvent.layout.y, e.nativeEvent.layout.height)} style={[{ shadowColor: '#000', shadowRadius: 12, shadowOffset: { width: 0, height: 6 } }, style]}>
-        {children}
-      </Animated.View>
-    </GestureDetector>
+    <Animated.View onLayout={(e) => onLayout(e.nativeEvent.layout.y, e.nativeEvent.layout.height)} style={outer}>
+      <GestureDetector gesture={pan}>
+        <Animated.View style={[{ shadowColor: '#000', shadowRadius: 12, shadowOffset: { width: 0, height: 6 } }, style]}>{children}</Animated.View>
+      </GestureDetector>
+    </Animated.View>
   );
 }
 
@@ -376,11 +429,11 @@ const DUE_DOT = { due: C.orange, started: C.gold };
 
 // F7 TD-1, F8 TD-2, F12 TD-6, F13 TD-7, F15 TD-9, F57 TD-10, F75 TD-13.
 // F75: after that date's Reflect the plan is read-only: no adding, no edit sheets, no Start pills [D21].
-function PlanTab({ day, onTemplates, onTomorrow, onDrag }: TabProps) {
+function PlanTab({ day, onTemplates, onTomorrow, onDrag, scroll }: TabProps) {
   const [editing, setEditing] = useState<Editing>();
   const [drag, setDrag] = useState<{ id: string; over?: string }>();
   const [swapping, setSwapping] = useState<{ ids: string[]; pending: DayPlan }>();
-  const rows = useRef<Record<string, { y: number; h: number }>>({}).current;
+  const rows = useRef<Record<string, RowBox>>({}).current;
   const over = useRef<string>(undefined);
   const { plan, date, today } = day;
   const ctx = contextOf(date);
@@ -404,8 +457,7 @@ function PlanTab({ day, onTemplates, onTomorrow, onDrag }: TabProps) {
   // F92, F93 (D80): today's plan only; the template is never touched.
   const movable = (i: PlanItem) => date === today && swappable(i, ctx);
   const hover = (id: string, dy: number) => {
-    const mid = rows[id].y + rows[id].h / 2 + dy;
-    over.current = timed.find((t) => t.id !== id && movable(t) && rows[t.id] && mid >= rows[t.id].y && mid <= rows[t.id].y + rows[t.id].h)?.id;
+    over.current = dropTarget(rows, id, rows[id].y + rows[id].h / 2 + dy, timed.filter(movable).map((t) => t.id));
     setDrag((d) => (d?.over === over.current ? d : { id, over: over.current }));
   };
   const done = (ids: string[], next: DayPlan) => {
@@ -490,6 +542,7 @@ function PlanTab({ day, onTemplates, onTomorrow, onDrag }: TabProps) {
             {n === nowAt && <NowLine />}
             <DragRow
               enabled={grip}
+              scroll={scroll}
               onLayout={(y, h) => (rows[i.id] = { y, h })}
               onLift={() => {
                 setDrag({ id: i.id });
