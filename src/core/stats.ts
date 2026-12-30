@@ -86,7 +86,7 @@ export type KpiDay = {
 type Shown = { value: string; last: string };
 export type WeekKpis = {
   days: KpiDay[];
-  highlight: { done: number; days: number; avg?: number } & Shown; // avg: of the rated done Highlights [Q93]
+  highlight: { done: number; days: number } & Shown; // Q103: no overall average
   tasks: Count & Shown;
   prayers: Count & Shown;
   hours: { plannedMin: number; doneMin: number } & Shown;
@@ -138,7 +138,7 @@ const totals = (days: KpiDay[]) => {
   const p = days.map((d) => d.prayers);
   const hl = days.map((d) => d.highlight).filter((v) => v !== null);
   return {
-    highlight: { done: hl.filter((v) => v === 1).length, days: hl.length, avg: mean(days.flatMap((d) => d.rating ?? [])) },
+    highlight: { done: hl.filter((v) => v === 1).length, days: hl.length },
     tasks: { planned: sum(t, (x) => x.planned), done: sum(t, (x) => x.done), onTime: sum(t, (x) => x.onTime) },
     prayers: { planned: sum(p, (x) => x.planned), done: sum(p, (x) => x.done), onTime: sum(p, (x) => x.onTime) },
     hours: { plannedMin: sum(days.map((d) => d.hours), (x) => x.plannedMin), doneMin: sum(days.map((d) => d.hours), (x) => x.doneMin) },
@@ -159,12 +159,8 @@ export function weekKpis(s: KpiInput): WeekKpis {
   const worst = days.reduce((a, d) => (share(d) < share(a) ? d : a));
   return {
     days,
-    // Q93 (F34): "3 of 5 · avg 2.6", "Last week 4 of 5 · 2.1"; no average yet, "3 of 5 days".
-    highlight: {
-      ...t.highlight,
-      ...show(t.highlight, prev?.highlight, (x) => `${x.done} of ${x.days}${x.avg ? ` · ${x.avg.toFixed(1)}` : ''}`),
-      value: `${t.highlight.done} of ${t.highlight.days}${t.highlight.avg ? ` · avg ${t.highlight.avg.toFixed(1)}` : ' days'}`,
-    },
+    // Q103 (F34): "3 of 5 days", "Last week 4 of 5"; no average across different Highlights.
+    highlight: { ...t.highlight, ...show(t.highlight, prev?.highlight, (x) => `${x.done} of ${x.days}`), value: `${t.highlight.done} of ${t.highlight.days} days` },
     tasks: { ...t.tasks, ...show(t.tasks, prev?.tasks, (x) => `${x.done} of ${x.planned}`) },
     prayers: { ...t.prayers, ...show(t.prayers, prev?.prayers, (x) => `${x.onTime} of ${x.planned}`) },
     hours: { ...t.hours, ...show(t.hours, prev?.hours, (x) => `${formatHours(x.doneMin)} of ${formatHours(x.plannedMin)}`) }, // F34: whole hours in the tile
@@ -220,8 +216,8 @@ export function dayDetail(d: KpiDay, id: KpiId, timeZone: string): { value: stri
   return undefined;
 }
 
-// Q94 A (F87, F31): how the rated Highlights of the last 4 weeks went, by activity and by the prayer window they
-// started in. Rows need 2 ratings, best first, top 3 each. Shown once ratings span 4 weeks and number 8 or more.
+// Q101-Q105 (F87, F31): the viewed week's Highlights (Sat to `until`; rest and open days left out), done or not,
+// by activity and by the prayer window they started in (planned in, when not started). Reset each week.
 type Window = 'fajr' | 'dhuhr' | 'asr' | 'maghrib' | 'isha';
 const WINDOWS: Record<Window, { label: string; when: string; best: string }> = {
   fajr: { label: 'Fajr to Dhuhr', when: 'before Dhuhr', best: 'Mornings before Dhuhr' },
@@ -231,8 +227,9 @@ const WINDOWS: Record<Window, { label: string; when: string; best: string }> = {
   isha: { label: 'After Isha', when: 'after Isha', best: 'Nights after Isha' },
 };
 const PRAYER_WINDOW: Record<string, Window> = { 'prayer-fajr': 'fajr', 'prayer-dhuhr': 'dhuhr', 'prayer-jumuah': 'dhuhr', 'prayer-asr': 'asr', 'prayer-maghrib': 'maghrib', 'prayer-isha': 'isha' };
-export type RatingRow = { key: string; name: string; avg: number; count: number; beyond: number; short: number };
-export type HighlightBreakdown = { activities: RatingRow[]; windows: RatingRow[]; best?: string; well?: string; change?: string };
+// rating: the activity's average from 2 ratings that week; a window never has one.
+export type BreakdownRow = { key: string; name: string; done: number; count: number; rating?: number };
+export type HighlightBreakdown = { activities: BreakdownRow[]; windows: BreakdownRow[]; best?: string; well?: string; change?: string };
 
 // The window from that day's prayer times; before Fajr (Qiyam) reads as after Isha.
 function windowOf(plan: DayPlan, at?: Date): Window | undefined {
@@ -242,52 +239,68 @@ function windowOf(plan: DayPlan, at?: Date): Window | undefined {
   return last ? PRAYER_WINDOW[last.activityId!] : 'isha';
 }
 
-type Rated = { item: PlanItem; rating: HighlightRating; window?: Window };
-function rows(rated: Rated[], keyOf: (r: Rated) => string | undefined, nameOf: (r: Rated) => string): RatingRow[] {
-  const out = new Map<string, RatingRow & { sum: number }>();
-  for (const r of rated) {
-    const k = keyOf(r);
-    if (!k) continue;
-    const row = out.get(k) ?? { key: k, name: nameOf(r), avg: 0, count: 0, beyond: 0, short: 0, sum: 0 };
-    out.set(k, { ...row, count: row.count + 1, sum: row.sum + r.rating, beyond: row.beyond + +(r.rating === 3), short: row.short + +(r.rating === 1) });
+type Day = { item: PlanItem; done: boolean; rating?: HighlightRating; window?: Window };
+// Every row with a Highlight, best done rate first, then the most Highlights.
+function rows(days: Day[], keyOf: (d: Day) => string | undefined, nameOf: (d: Day) => string, rated: boolean): BreakdownRow[] {
+  const out = new Map<string, Day[]>();
+  for (const d of days) {
+    const k = keyOf(d);
+    if (k) out.set(k, [...(out.get(k) ?? []), d]);
   }
-  return [...out.values()]
-    .filter((r) => r.count >= 2) // a clear best or worst needs 2 ratings
-    .map(({ sum: total, ...r }) => ({ ...r, avg: total / r.count }))
-    .sort((a, b) => b.avg - a.avg || b.count - a.count);
+  return [...out]
+    .map(([k, ds]) => {
+      const r = ds.flatMap((d) => d.rating ?? []);
+      return { key: k, name: nameOf(ds[0]), done: ds.filter((d) => d.done).length, count: ds.length, rating: rated && r.length >= 2 ? mean(r) : undefined };
+    })
+    .sort((a, b) => b.done / b.count - a.done / a.count || b.count - a.count);
 }
 
 const times = (n: number) => (n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`);
 
-export function highlightBreakdown(history: { plans: DayPlan[]; reflections: Reflection[] }, today: PlanDate): HighlightBreakdown | undefined {
-  const from = addDays(today, -27);
-  const rated = history.plans
-    .filter((p) => p.date >= from && p.date <= today)
-    .sort((a, b) => (a.date < b.date ? -1 : 1))
-    .flatMap((p): Rated[] => {
-      const item = highlightOf(p);
-      const rating = history.reflections.find((r) => r.planDate === p.date)?.highlightRating;
-      return item?.outcome === 'done' && rating ? [{ item, rating, window: windowOf(p, item.actualStart ?? item.plannedStart) }] : [];
+export function highlightBreakdown(s: KpiInput): HighlightBreakdown {
+  const days = [0, 1, 2, 3, 4, 5, 6]
+    .map((n) => addDays(s.weekStart, n))
+    .filter((d) => d <= s.until && !s.rest.has(d) && !s.openDates.includes(d))
+    .flatMap((date): Day[] => {
+      const plan = s.plans.find((p) => p.date === date);
+      const item = plan && highlightOf(plan);
+      if (!item) return [];
+      const done = item.outcome === 'done';
+      return [{ item, done, rating: done ? s.reflections.find((r) => r.planDate === date)?.highlightRating : undefined, window: windowOf(plan, item.actualStart ?? item.plannedStart) }];
     });
-  // 4 weeks of ratings: the oldest falls in the first of the 4 weeks.
-  if (rated.length < 8 || rated[0].item.planDate > addDays(today, -21)) return undefined;
-  const acts = rows(rated, (r) => key(r.item), (r) => r.item.title);
-  const wins = rows(rated, (r) => r.window, (r) => WINDOWS[r.window!].label);
-  const [a, w] = [acts[0], wins[0] && WINDOWS[wins[0].key as Window]];
-  const z = acts.length > 1 && acts.at(-1)!.short > 0 && acts.at(-1)!.avg < a.avg ? acts.at(-1)! : undefined;
-  // The window is named only when all of the worst activity's shorts fell in it; then the count is that window's.
-  const shorts = z ? rated.filter((r) => key(r.item) === z.key && r.rating === 1) : [];
-  const zw = new Set(shorts.map((r) => r.window)).size === 1 ? shorts[0].window : undefined;
+  const acts = rows(days, (d) => key(d.item), (d) => d.item.title, true);
+  const wins = rows(days, (d) => d.window, (d) => WINDOWS[d.window!].label, false);
+  const ratings = (k: string) => days.filter((d) => key(d.item) === k && d.rating);
+  const rated = acts.filter((r) => r.rating !== undefined).sort((x, y) => y.rating! - x.rating!);
+  const a = rated[0];
+  const beyond = a ? ratings(a.key).filter((d) => d.rating === 3).length : 0;
+  const bw = wins.find((r) => r.done > 0); // the best window by done rate
+  const w = bw && WINDOWS[bw.key as Window];
+  // Q102: missed 3 or more Highlight days in a row in one window (rest days are not Highlight days, so they don't break it).
+  let run: { window?: Window; n: number } = { n: 0 };
+  let missed: typeof run | undefined;
+  for (const d of days) {
+    run = d.done || !d.window ? { n: 0 } : { window: d.window, n: run.window === d.window ? run.n + 1 : 1 };
+    if (run.n >= 3 && run.n > (missed?.n ?? 0)) missed = run;
+  }
+  // Otherwise the worst rated activity; its window is named only when all its shorts fell in it.
+  const z = rated.length > 1 && rated.at(-1)!.rating! < a.rating! ? rated.at(-1)! : undefined;
+  const shorts = z ? ratings(z.key).filter((d) => d.rating === 1) : [];
+  const zw = new Set(shorts.map((d) => d.window)).size === 1 ? shorts[0].window : undefined;
   const sentence = (parts: (string | false | undefined)[]) => parts.filter(Boolean).join(' ') || undefined;
   return {
-    activities: acts.slice(0, 3),
-    windows: wins.slice(0, 3),
+    activities: acts,
+    windows: wins,
     best: a || w ? `Best: ${[a?.name, w && w.best[0].toLowerCase() + w.best.slice(1)].filter(Boolean).join(', and ')}.` : undefined,
-    // Q94 C (F31): what went well and what to change; a sentence with no clear best or worst is left out.
+    // Q102 (F31): what went well and what to change; a sentence with nothing to say is left out.
     well: sentence([
-      a && (a.beyond ? `${a.name} went beyond plan ${a.beyond} of ${a.count} times.` : `${a.name} went best (${a.avg.toFixed(1)} of 3).`),
-      w && `${w.best} went best (${wins[0].avg.toFixed(1)} of 3).`,
+      a && (beyond ? `${a.name} went beyond plan ${beyond} of ${ratings(a.key).length} times.` : `${a.name} went best (${a.rating!.toFixed(1)} of 3).`),
+      w && `${w.best}: done ${bw.done} of ${bw.count}.`,
     ]),
-    change: z && sentence([`${z.name}${zw ? ` ${WINDOWS[zw].when}` : ''} fell short ${times(shorts.length)}.`, w && zw && zw !== wins[0].key && `Try it ${w.when}.`]),
+    change: missed
+      ? sentence([`Your Highlight ${WINDOWS[missed.window!].when} was missed ${missed.n} times in a row.`, w && bw.key !== missed.window && `Try it ${w.when}, where you got it done ${bw.done} of ${bw.count}.`])
+      : shorts.length
+        ? sentence([`${z!.name}${zw ? ` ${WINDOWS[zw].when}` : ''} fell short ${times(shorts.length)}.`, w && zw && zw !== bw.key && `Try it ${w.when}.`])
+        : undefined,
   };
 }

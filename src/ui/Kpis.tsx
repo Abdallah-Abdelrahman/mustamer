@@ -31,12 +31,11 @@ function history(from: PlanDate, until: PlanDate, night?: Night) {
   const mine = night?.focus ? [{ planDate: night.plan.date, focus: night.focus, highlightRating: night.highlightRating, note: '', qiyamNothing: false, completedAt: new Date(0) }] : [];
   return { plans, reflections: [...repo.reflections(from, until), ...mine] };
 }
-// The week's KPIs, with last week's for the change (its Highlight ratings too, Q93).
-export function loadKpis(ws: PlanDate, until: PlanDate, openDates: PlanDate[], night?: Night): WeekKpis {
-  return weekKpis({ weekStart: ws, until, openDates, rest: new Set(repo.restDays()), ...history(addDays(ws, -7), until, night) });
-}
-// Q94: the Highlight ratings of the 4 weeks up to `until` (undefined until there are enough).
-export const loadBreakdown = (until: PlanDate, night?: Night): HighlightBreakdown | undefined => highlightBreakdown(history(addDays(until, -27), until, night), until);
+const kpiInput = (ws: PlanDate, until: PlanDate, openDates: PlanDate[], night?: Night) => ({ weekStart: ws, until, openDates, rest: new Set(repo.restDays()), ...history(addDays(ws, -7), until, night) });
+// The week's KPIs, with last week's for the change.
+export const loadKpis = (ws: PlanDate, until: PlanDate, openDates: PlanDate[], night?: Night): WeekKpis => weekKpis(kpiInput(ws, until, openDates, night));
+// Q101: the Highlight breakdown of the same week only.
+export const loadBreakdown = (ws: PlanDate, until: PlanDate, openDates: PlanDate[], night?: Night): HighlightBreakdown => highlightBreakdown(kpiInput(ws, until, openDates, night));
 
 const peak = (days: KpiDay[], f: (d: KpiDay) => number) => Math.max(1, ...days.map(f));
 // D22 (F82): core's y axis, a label at each step and a gridline on every unit.
@@ -212,10 +211,10 @@ function DayChart({ series, max, unit, label, yTitle, today, ws, xTitle, focus, 
   );
 }
 
-// F80 WK-6 Tasks done, F82 WK-6b Highlight, Prayers, Hours, F83 WK-6c a day tapped: one KPI per screen, pushed from
+// F80 WK-6 Tasks done, F82 WK-6b Highlight, Prayers, Hours, F83 WK-6c a day tapped, F87 WK-6d the Highlight breakdown: one KPI per screen, pushed from
 // its tile; Back returns to the week. Tapping a day focuses it and lists core's detail for that day; tapping it
 // again clears the focus, another day moves it.
-export function KpiScreen({ id, k, ws, today, back }: { id: KpiId; k: WeekKpis; ws: PlanDate; today: PlanDate; back: () => void }) {
+export function KpiScreen({ id, k, ws, today, openDates, back }: { id: KpiId; k: WeekKpis; ws: PlanDate; today: PlanDate; openDates: PlanDate[]; back: () => void }) {
   const [focus, setFocus] = useState<number>();
   const d = k.days;
   const rest = d.filter((x) => repo.restDays().includes(x.date)).map((x) => DAY_NAMES[weekday(x.date)].slice(0, 3));
@@ -225,7 +224,7 @@ export function KpiScreen({ id, k, ws, today, back }: { id: KpiId; k: WeekKpis; 
   const chart = {
     highlight: {
       title: 'Highlight',
-      heads: [[`${k.highlight.done} of ${k.highlight.days}`, 'days done'], ...(k.highlight.avg ? [[`${k.highlight.avg.toFixed(1)} of 3`, 'avg rating']] : [])],
+      heads: [[`${k.highlight.done} of ${k.highlight.days}`, 'days done']], // Q103: no overall average
       series: [{ label: 'Done', values: d.map((x) => x.highlight), color: COLOR.highlight, shaded: true }],
       max: 1,
       unit: 1,
@@ -264,7 +263,7 @@ export function KpiScreen({ id, k, ws, today, back }: { id: KpiId; k: WeekKpis; 
   }[id];
   const day = focus === undefined ? undefined : d[focus];
   const detail = day && dayDetail(day, id, systemClock.timeZone);
-  const b = id === 'highlight' ? loadBreakdown(ws === weekStart(today) ? today : addDays(ws, 6)) : undefined;
+  const b = id === 'highlight' ? loadBreakdown(ws, ws === weekStart(today) ? today : addDays(ws, 6), openDates) : undefined;
   return (
     <ScrollView style={{ backgroundColor: C.bg }} contentContainerStyle={[s.screen, { paddingBottom: TAB_INSET }]}>
       <View>
@@ -312,25 +311,28 @@ export function KpiScreen({ id, k, ws, today, back }: { id: KpiId; k: WeekKpis; 
   );
 }
 
-// F87 WK-6d (Q94 A): below the Highlight chart, the last 4 weeks' average rating by activity and by prayer window,
-// plain rows: name, the average in gold, the count. Core decides when it shows and which rows.
+// F87 WK-6d (Q101-Q105): below the Highlight chart, the viewed week by activity ("done X of Y", then the rating in
+// gold from 2 ratings) and by time of day (done only). The done text is orange under half. Core decides the rows.
 function Breakdown({ b }: { b: HighlightBreakdown }) {
-  const group = (title: string, rows: HighlightBreakdown['activities']) => (
+  const group = (title: string, rows: HighlightBreakdown['activities'], rated: boolean) => (
     <>
-      <Kicker>{title}</Kicker>
+      <View style={[s.row, { justifyContent: 'space-between' }]}>
+        <Kicker>{title}</Kicker>
+        {rated && <Kicker>Done, rating</Kicker>}
+      </View>
       {rows.map((r, n) => (
         <View key={r.key} style={[s.row, { flexWrap: 'nowrap', gap: 10, paddingVertical: 10, borderTopWidth: n ? 1 : 0, borderTopColor: C.s2 }]}>
           <Text style={[s.body, { fontSize: 16, flex: 1 }]}>{r.name}</Text>
-          <Text style={[s.body, { fontSize: 16, color: C.gold, fontWeight: '700' }]}>{r.avg.toFixed(1)}</Text>
-          <Text style={[s.body, { fontSize: 16, color: C.muted, minWidth: 28, textAlign: 'right' }]}>{`${r.count}x`}</Text>
+          <Text style={[s.body, { fontSize: 16, color: r.done * 2 < r.count ? C.orange : C.muted }]}>{`done ${r.done} of ${r.count}`}</Text>
+          {rated && <Text style={[s.body, { fontSize: 16, color: C.gold, fontWeight: '700', minWidth: 30, textAlign: 'right' }]}>{r.rating?.toFixed(1) ?? ''}</Text>}
         </View>
       ))}
     </>
   );
   return (
     <>
-      {b.activities.length > 0 && group('Last 4 weeks · by activity', b.activities)}
-      {b.windows.length > 0 && group('By time of day', b.windows)}
+      {b.activities.length > 0 && group('By activity', b.activities, true)}
+      {b.windows.length > 0 && group('By time of day', b.windows, false)}
     </>
   );
 }

@@ -253,7 +253,7 @@ export default function Week({ onMenu, onCatchUp }: { onMenu: () => void; onCatc
   const k = loadKpis(ws, current ? today : addDays(ws, 6), open);
 
   if (past) return <PastDay date={past} today={today} back={() => setPast(undefined)} onCatchUp={() => onCatchUp(past)} />;
-  if (chart) return <KpiScreen id={chart} k={k} ws={ws} today={today} back={() => setChart(undefined)} />;
+  if (chart) return <KpiScreen id={chart} k={k} ws={ws} today={today} openDates={open} back={() => setChart(undefined)} />;
   return (
     <ScrollView
       style={{ backgroundColor: C.bg }}
