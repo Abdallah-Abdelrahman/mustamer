@@ -1,25 +1,27 @@
-import { Calendar, Clock, Flame, Moon, Snowflake, Sparkles, Star, X } from 'lucide-react-native';
-import { useRef, useState, type ReactNode } from 'react';
+import * as Haptics from 'expo-haptics';
+import { Calendar, Clock, Flame, Menu, Moon, Snowflake, Sparkles, Star, X } from 'lucide-react-native';
+import { Fragment, useRef, useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, Switch, Text, useWindowDimensions, View, type ScrollViewInstance } from 'react-native';
-import { GestureDetector, useNativeGesture, type PanGesture } from 'react-native-gesture-handler';
+import { GestureDetector, useNativeGesture, usePanGesture, type PanGesture } from 'react-native-gesture-handler';
+import Animated, { useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { refresh } from '../adapters/refresh';
 import { systemClock } from '../adapters/systemClock';
 import { applyEvent, dueState } from '../core/actions';
 import { highlightStreak, loadHistory, reflectStreak, streakNote, type StreakNote } from '../core/badges';
 import { reflectBar, reflectTimeOf } from '../core/reflect';
 import { addDays, atLocal, formatMin, isFinal, localDate, WEEKDAYS, weekday, weekStart, type PlanDate } from '../core/calendar';
-import { highlightOf, overlaps, syncTemplate, type DayPlan, type PlanContext, type PlanItem } from '../core/plan';
+import { highlightOf, overlaps, swapItems, swappable, syncTemplate, undoSwap, type DayPlan, type PlanContext, type PlanItem } from '../core/plan';
 import { prayerTimes } from '../core/prayer';
 import type { Mark } from '../core/streaks';
 import { repo } from './db';
 import { ActionTab, ReviewTab } from './DayTabs';
 import { DAY_NAMES, hhmm } from './fields';
-import { Btn, EmptyState, Group, Header, Row, Segmented, TAB_INSET, Tag, TimeSheet } from './kit';
-import { HighlightSheet, TaskSheet } from './TaskSheet';
+import { Btn, EmptyState, Group, Header, Row, Segmented, TAB_INSET, Tag, TimeSheet, toast } from './kit';
+import { HighlightSheet, SwapSheet, TaskSheet } from './TaskSheet';
 import { C, R, s } from './theme';
 
 const TABS = ['Plan', 'Action', 'Review'] as const;
-type TabProps = { day: Day; onTemplates: () => void; onTomorrow?: () => void };
+type TabProps = { day: Day; onTemplates: () => void; onTomorrow?: () => void; onDrag?: (on: boolean) => void };
 
 export const dayTitle = (d: PlanDate) => new Date(`${d}T12:00:00`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '');
 
@@ -58,6 +60,7 @@ export default function Today({ edge, onMenu, onReflect, onTemplates }: { edge: 
   const { width } = useWindowDimensions();
   const pager = useRef<ScrollViewInstance>(null);
   const [tab, setTab] = useState(0);
+  const [dragging, setDragging] = useState(false); // F92: a lifted task holds the page still
   const pagerGesture = useNativeGesture({ requireToFail: edge });
   const now = new Date();
   const today = localDate(now, systemClock.timeZone); // between midnight and Fajr this is already the new date [D52]
@@ -121,13 +124,14 @@ export default function Today({ edge, onMenu, onReflect, onTemplates }: { edge: 
             ref={pager}
             horizontal
             pagingEnabled
+            scrollEnabled={!dragging}
             showsHorizontalScrollIndicator={false}
             onLayout={() => pager.current?.scrollTo({ x: tab * width, animated: false })}
             onMomentumScrollEnd={(e) => setTab(Math.round(e.nativeEvent.contentOffset.x / width))}
           >
             {PAGES.map((Tab, i) => (
-              <ScrollView key={i} style={{ width }} contentContainerStyle={{ padding: 16, paddingBottom: TAB_INSET, gap: 10 }} keyboardShouldPersistTaps="handled">
-                <Tab day={day} onTemplates={onTemplates} onTomorrow={() => setDate(addDays(today, 1))} />
+              <ScrollView key={i} style={{ width }} scrollEnabled={!dragging} contentContainerStyle={{ padding: 16, paddingBottom: TAB_INSET, gap: 10 }} keyboardShouldPersistTaps="handled">
+                <Tab day={day} onTemplates={onTemplates} onTomorrow={() => setDate(addDays(today, 1))} onDrag={setDragging} />
               </ScrollView>
             ))}
           </ScrollView>
@@ -281,7 +285,8 @@ export function WeekStrip({ today, now, onTomorrow, note, onNote }: { today: Pla
 }
 
 // One timeline row: time on the left, a rail, then the card. Prayers get a purple left edge [D72].
-export function TimelineRow({ time, dot = C.line, prayer, onPress, children }: { time: string; dot?: string; prayer?: boolean; onPress?: () => void; children: ReactNode }) {
+// F92: `outline` is the lifted task (gold) or the one it would swap with (dashed gold).
+export function TimelineRow({ time, dot = C.line, prayer, outline, onPress, children }: { time: string; dot?: string; prayer?: boolean; outline?: 'lifted' | 'target'; onPress?: () => void; children: ReactNode }) {
   return (
     <View style={{ flexDirection: 'row', alignItems: 'stretch', gap: 6 }}>
       <Text style={{ color: C.muted, width: 40, textAlign: 'right', paddingTop: 14, fontSize: 12 }}>{time}</Text>
@@ -289,7 +294,7 @@ export function TimelineRow({ time, dot = C.line, prayer, onPress, children }: {
         <View style={{ position: 'absolute', top: 0, bottom: -10, width: 2, backgroundColor: C.s2 }} />
         <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: dot, marginTop: 19 }} />
       </View>
-      <Pressable accessibilityRole={onPress ? 'button' : undefined} disabled={!onPress} onPress={onPress} style={[s.card, { flex: 1, gap: 2 }, prayer && { borderLeftWidth: 3, borderLeftColor: C.purple }]}>
+      <Pressable accessibilityRole={onPress ? 'button' : undefined} disabled={!onPress} onPress={onPress} style={[s.card, { flex: 1, gap: 2 }, prayer && { borderLeftWidth: 3, borderLeftColor: C.purple }, outline && { borderWidth: 1.5, borderColor: C.gold, borderStyle: outline === 'target' ? 'dashed' : 'solid' }]}>
         {children}
       </Pressable>
     </View>
@@ -324,6 +329,44 @@ export function HighlightCard({ item, onPress, state }: { item: PlanItem; onPres
   );
 }
 
+// F92 TD-15 (D80): a long-press (about 300 ms, a light tap) lifts the row: gold border, shadow, a little larger.
+// Let go over another task to swap (`onDrop` says whether it landed); anywhere else it springs back.
+function DragRow({ enabled, onLayout, onLift, onMove, onDrop, children }: { enabled: boolean; onLayout: (y: number, h: number) => void; onLift: () => void; onMove: (dy: number) => void; onDrop: () => boolean; children: ReactNode }) {
+  const y = useSharedValue(0);
+  const up = useSharedValue(0);
+  const pan = usePanGesture({
+    enabled,
+    activateAfterLongPress: 300,
+    runOnJS: true,
+    onActivate: () => {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      up.value = withTiming(1, { duration: 120 });
+      onLift();
+    },
+    onUpdate: (e) => {
+      y.value = e.translationY;
+      onMove(e.translationY);
+    },
+    onDeactivate: () => {
+      const landed = onDrop();
+      up.value = withTiming(0, { duration: 120 });
+      y.value = landed ? 0 : withSpring(0);
+    },
+  });
+  const style = useAnimatedStyle(() => ({
+    zIndex: up.value > 0 ? 1 : 0,
+    transform: [{ translateY: y.value }, { scale: 1 + 0.03 * up.value }],
+    shadowOpacity: 0.5 * up.value,
+  }));
+  return (
+    <GestureDetector gesture={pan}>
+      <Animated.View onLayout={(e) => onLayout(e.nativeEvent.layout.y, e.nativeEvent.layout.height)} style={[{ shadowColor: '#000', shadowRadius: 12, shadowOffset: { width: 0, height: 6 } }, style]}>
+        {children}
+      </Animated.View>
+    </GestureDetector>
+  );
+}
+
 const PAGES: ((p: TabProps) => ReactNode)[] = [(p) => <PlanTab {...p} />, ActionTab, ReviewTab];
 
 type Editing = { item?: PlanItem; highlight?: boolean } | undefined;
@@ -333,8 +376,12 @@ const DUE_DOT = { due: C.orange, started: C.gold };
 
 // F7 TD-1, F8 TD-2, F12 TD-6, F13 TD-7, F15 TD-9, F57 TD-10, F75 TD-13.
 // F75: after that date's Reflect the plan is read-only: no adding, no edit sheets, no Start pills [D21].
-function PlanTab({ day, onTemplates, onTomorrow }: TabProps) {
+function PlanTab({ day, onTemplates, onTomorrow, onDrag }: TabProps) {
   const [editing, setEditing] = useState<Editing>();
+  const [drag, setDrag] = useState<{ id: string; over?: string }>();
+  const [swapping, setSwapping] = useState<{ ids: string[]; pending: DayPlan }>();
+  const rows = useRef<Record<string, { y: number; h: number }>>({}).current;
+  const over = useRef<string>(undefined);
   const { plan, date, today } = day;
   const ctx = contextOf(date);
   const closed = !!ctx.final;
@@ -354,6 +401,30 @@ function PlanTab({ day, onTemplates, onTomorrow }: TabProps) {
   };
   // F15: the Prayers block is always there, so "nothing planned" means nothing besides the prayers [D72].
   const empty = !highlight && timed.every((i) => isPrayer(ctx, i)) && unscheduled.length === 0 && !rest;
+  // F92, F93 (D80): today's plan only; the template is never touched.
+  const movable = (i: PlanItem) => date === today && swappable(i, ctx);
+  const hover = (id: string, dy: number) => {
+    const mid = rows[id].y + rows[id].h / 2 + dy;
+    over.current = timed.find((t) => t.id !== id && movable(t) && rows[t.id] && mid >= rows[t.id].y && mid <= rows[t.id].y + rows[t.id].h)?.id;
+    setDrag((d) => (d?.over === over.current ? d : { id, over: over.current }));
+  };
+  const done = (ids: string[], next: DayPlan) => {
+    const [a, b] = ids.map((id) => plan.items.find((i) => i.id === id)!.title);
+    day.save(next);
+    toast(`Swapped ${a} and ${b}, today only`, () => day.save(undoSwap(planOf(date), plan, next)));
+  };
+  const drop = (id: string) => {
+    const target = over.current;
+    over.current = undefined;
+    setDrag(undefined);
+    onDrag?.(false);
+    if (!target) return false;
+    const r = swapItems(plan, id, target, ctx);
+    if (typeof r === 'string') toast(r);
+    else if (r.clash) setSwapping({ ids: [id, target], pending: r.plan }); // F94: nothing saved until a choice
+    else done([id, target], r.plan);
+    return true;
+  };
   const installed = repo.settings()?.installedAt;
   const dayOne = installed && date === localDate(installed, systemClock.timeZone) && plan.items.some((i) => i.before);
 
@@ -413,41 +484,54 @@ function PlanTab({ day, onTemplates, onTomorrow }: TabProps) {
         const before = i.before && i.outcome === 'pending';
         const state = closed ? undefined : dueState(i, today, now);
         const due = !!state;
+        const grip = movable(i);
         return (
-          <View key={i.id} style={{ gap: 10 }}>
+          <Fragment key={i.id}>
             {n === nowAt && <NowLine />}
-            <TimelineRow time={hhmm(i.plannedStart!)} prayer={prayer} dot={state && DUE_DOT[state]} onPress={edit(i)}>
-              <View style={[s.row, { justifyContent: 'space-between', flexWrap: 'nowrap' }]}>
-                <View style={{ flex: 1, gap: 2 }}>
-                  <View style={s.row}>
-                    <Text style={[s.body, { fontSize: 14 }, before && { color: C.muted }]}>{i.title}</Text>
-                    {before && <Tag kind="started" label="Before you started" />}
+            <DragRow
+              enabled={grip}
+              onLayout={(y, h) => (rows[i.id] = { y, h })}
+              onLift={() => {
+                setDrag({ id: i.id });
+                onDrag?.(true);
+              }}
+              onMove={(dy) => hover(i.id, dy)}
+              onDrop={() => drop(i.id)}
+            >
+              <TimelineRow time={hhmm(i.plannedStart!)} prayer={prayer} dot={state && DUE_DOT[state]} outline={drag?.id === i.id ? 'lifted' : drag?.over === i.id ? 'target' : undefined} onPress={edit(i)}>
+                <View style={[s.row, { justifyContent: 'space-between', flexWrap: 'nowrap' }]}>
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <View style={s.row}>
+                      <Text style={[s.body, { fontSize: 14 }, before && { color: C.muted }]}>{i.title}</Text>
+                      {before && <Tag kind="started" label="Before you started" />}
+                    </View>
+                    <Text style={s.caption}>
+                      {before
+                        ? `tap ${prayer ? 'I prayed' : 'Done'} to record it`
+                        : i.actualStart && i.outcome === 'pending'
+                          ? `in progress · since ${hhmm(i.actualStart)}` // F7: stays until Done [D50]
+                          : prayer ? 'prayer' : formatMin(Math.round((+i.plannedEnd! - +i.plannedStart!) / 60_000))}
+                      {i.moveCount ? ` · moved ${i.moveCount}x` : ''}
+                    </Text>
+                    {flagged.has(i.id) && <Text style={{ color: C.orange, fontSize: 12 }}>Overlaps another task</Text>}
                   </View>
-                  <Text style={s.caption}>
-                    {before
-                      ? `tap ${prayer ? 'I prayed' : 'Done'} to record it`
-                      : i.actualStart && i.outcome === 'pending'
-                        ? `in progress · since ${hhmm(i.actualStart)}` // F7: stays until Done [D50]
-                        : prayer ? 'prayer' : formatMin(Math.round((+i.plannedEnd! - +i.plannedStart!) / 60_000))}
-                    {i.moveCount ? ` · moved ${i.moveCount}x` : ''}
-                  </Text>
-                  {flagged.has(i.id) && <Text style={{ color: C.orange, fontSize: 12 }}>Overlaps another task</Text>}
+                  {before && !closed && (
+                    // One tap records it without touching streaks or Zero-Skip [D56].
+                    <Btn small title={prayer ? 'I prayed' : 'Done'} onPress={() => day.save(applyEvent(plan, { kind: 'done', itemId: i.id, at: new Date() }))} />
+                  )}
+                  {grip && <Menu size={18} color={C.faint} accessibilityLabel="Hold to drag" />}
+                  {due && (
+                    <Btn
+                      small
+                      kind={i.actualStart ? 'primary' : 'secondary'}
+                      title={i.actualStart ? 'Done' : 'Start'}
+                      onPress={() => day.save(applyEvent(plan, { kind: i.actualStart ? 'done' : 'start', itemId: i.id, at: new Date() }))}
+                    />
+                  )}
                 </View>
-                {before && !closed && (
-                  // One tap records it without touching streaks or Zero-Skip [D56].
-                  <Btn small title={prayer ? 'I prayed' : 'Done'} onPress={() => day.save(applyEvent(plan, { kind: 'done', itemId: i.id, at: new Date() }))} />
-                )}
-                {due && (
-                  <Btn
-                    small
-                    kind={i.actualStart ? 'primary' : 'secondary'}
-                    title={i.actualStart ? 'Done' : 'Start'}
-                    onPress={() => day.save(applyEvent(plan, { kind: i.actualStart ? 'done' : 'start', itemId: i.id, at: new Date() }))}
-                  />
-                )}
-              </View>
-            </TimelineRow>
-          </View>
+              </TimelineRow>
+            </DragRow>
+          </Fragment>
         );
       })}
       {nowAt === -1 && timed.length > 0 && <NowLine />}
@@ -489,6 +573,18 @@ function PlanTab({ day, onTemplates, onTomorrow }: TabProps) {
       {editing?.highlight && <HighlightSheet day={day} ctx={ctx} close={() => setEditing(undefined)} />}
       {editing && !editing.highlight && (
         <TaskSheet day={day} ctx={ctx} item={editing.item} close={() => setEditing(undefined)} />
+      )}
+      {swapping && (
+        <SwapSheet
+          day={day}
+          ids={swapping.ids}
+          pending={swapping.pending}
+          close={() => setSwapping(undefined)}
+          onDone={(p) => {
+            setSwapping(undefined);
+            done(swapping.ids, p);
+          }}
+        />
       )}
     </>
   );

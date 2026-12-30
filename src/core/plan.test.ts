@@ -1,6 +1,6 @@
 import { atLocal, localTime } from './calendar';
 import { seedLibrary, type Library } from './library';
-import { addEveryWeek, addMoved, addOneOff, addTask, asksEveryWeek, buildPlan, editTask, everyWeek, highlightStart, newItem, overlaps, resolveClash, moveInto, setHighlight, syncTemplate, templateCopyFor, type DayPlan, type PlanContext } from './plan';
+import { addEveryWeek, addMoved, addOneOff, addTask, asksEveryWeek, buildPlan, editTask, everyWeek, highlightStart, newItem, overlaps, resolveClash, moveInto, setHighlight, swapItems, syncTemplate, templateCopyFor, undoSwap, type DayPlan, type PlanContext } from './plan';
 import { startAt } from './library';
 
 const tz = 'Africa/Cairo';
@@ -308,5 +308,63 @@ describe('move when the next day already has it', () => {
     const withCopy = (fields: object): DayPlan => ({ ...syncTemplate(undefined, next), items: [...syncTemplate(undefined, next).items.filter((i) => i !== copy), { ...copy, ...fields }] });
     expect(templateCopyFor(withCopy({ editedByHand: true, plannedStart: u('15:00'), plannedEnd: u('15:45') }), 'ps', next)).toEqual({ entryId: 'e1', start: u('15:00') });
     expect(templateCopyFor(withCopy({ actualStart: u('12:20') }), 'ps', next)).toEqual({ entryId: 'e1', start: u('12:15') });
+  });
+});
+
+// D80 (Q106-Q109): swap two of today's tasks by drag (F92, F93, F94).
+describe('swap two tasks', () => {
+  const read = { id: 'read', name: 'Read', defaultDurationMin: 45, soundId: 's1', seeded: false };
+  const gym = { id: 'gym', name: 'Gym', defaultDurationMin: 60, soundId: 's1', seeded: false };
+  const lib: Library = { activities: [...seedLibrary().activities, read, gym], entries: [{ id: 'e-read', weekday: 'sat', activityId: 'read', timing: '06:00' }, { id: 'e-gym', weekday: 'sat', activityId: 'gym', timing: '13:00' }] };
+  const ctx: PlanContext = { date, lib, prayers, timeZone: tz }; // Dhuhr 11:50 to 12:05
+  const base = syncTemplate(undefined, ctx);
+  const id = (p: DayPlan, activityId: string) => p.items.find((i) => i.activityId === activityId)!.id;
+  const span = (p: DayPlan, activityId: string) => {
+    const i = p.items.find((x) => x.activityId === activityId)!;
+    return [localTime(i.plannedStart!, tz), localTime(i.plannedEnd!, tz)];
+  };
+  const ok = <T,>(r: T | string): T => {
+    if (typeof r === 'string') throw new Error(r);
+    return r;
+  };
+  const swap = (p: DayPlan, a: string, b: string, c = ctx) => swapItems(p, id(p, a), id(p, b), c);
+
+  test('starts swap, lengths kept; plain times that a template sync leaves; around a prayer cleared', () => {
+    const r = ok(swap(base, 'read', 'gym'));
+    expect([span(r.plan, 'read'), span(r.plan, 'gym'), r.clash]).toEqual([['13:00', '13:45'], ['06:00', '07:00'], undefined]);
+    expect(r.plan.items.filter((i) => i.activityId === 'read' || i.activityId === 'gym').every((i) => i.editedByHand && !i.timing)).toBe(true);
+    const synced = syncTemplate(r.plan, ctx);
+    expect([span(synced, 'read'), span(synced, 'gym')]).toEqual([['13:00', '13:45'], ['06:00', '07:00']]);
+    const walk = newItem(date, tz, { title: 'Walk', activityId: 'walk', plannedStart: t('17:15'), plannedEnd: t('17:45'), timing: { prayer: 'maghrib', offsetMin: 0 } });
+    const w = ok(swap({ ...base, items: [...base.items, walk] }, 'walk', 'read')).plan.items.find((i) => i.title === 'Walk')!;
+    expect([localTime(w.plannedStart!, tz), w.timing]).toEqual(['06:00', undefined]);
+  });
+
+  test('prayers, started or done, "before you started", unscheduled and closed-day items are refused', () => {
+    const with_ = (activityId: string, f: object) => ({ ...base, items: base.items.map((i) => (i.activityId === activityId ? { ...i, ...f } : i)) });
+    expect(swap(base, 'read', 'prayer-dhuhr')).toBe("That task can't be swapped.");
+    expect(swap(with_('read', { actualStart: t('06:01') }), 'read', 'gym')).toBe("That task can't be swapped.");
+    expect(swap(with_('gym', { outcome: 'done' }), 'read', 'gym')).toBe("That task can't be swapped.");
+    expect(swap(with_('read', { before: true }), 'read', 'gym')).toBe("That task can't be swapped.");
+    expect(swap(with_('gym', { unscheduled: true }), 'read', 'gym')).toBe("That task can't be swapped.");
+    expect(swap(base, 'read', 'gym', { ...ctx, final: true })).toBe("That task can't be swapped.");
+    expect(typeof swap(with_('gym', { isHighlight: true }), 'read', 'gym')).toBe('object'); // the Highlight can swap
+  });
+
+  test('a swap that overlaps returns the clash to resolve; a prayer comes first', () => {
+    const email = newItem(date, tz, { title: 'Email', plannedStart: t('06:50'), plannedEnd: t('07:20') });
+    const r = ok(swap({ ...base, items: [...base.items, email] }, 'read', 'gym'));
+    expect([r.clash?.item.title, r.clash?.clash.with.title, r.clash?.clash.slide?.map((i) => [i.title, localTime(i.plannedStart!, tz)])]).toEqual(['Gym', 'Email', [['Email', '07:00']]]);
+    const late = { ...base, items: base.items.map((i) => (i.activityId === 'read' ? { ...i, plannedStart: t('11:00'), plannedEnd: t('11:45') } : i)) };
+    const p = ok(swap(late, 'read', 'gym'));
+    expect([p.clash?.item.title, p.clash?.clash.prayer]).toEqual(['Gym', true]); // Gym 11:00 to 12:00 runs into Dhuhr
+  });
+
+  test('Undo puts both back exactly and keeps anything changed since', () => {
+    const after = ok(swap(base, 'read', 'gym')).plan;
+    const since = { ...after, items: after.items.map((i) => (i.activityId === 'prayer-fajr' ? { ...i, outcome: 'done' as const } : i)) };
+    const undone = undoSwap(since, base, after);
+    expect(undone.items.filter((i) => i.activityId === 'read' || i.activityId === 'gym')).toEqual(base.items.filter((i) => i.activityId === 'read' || i.activityId === 'gym'));
+    expect(undone.items.find((i) => i.activityId === 'prayer-fajr')!.outcome).toBe('done');
   });
 });

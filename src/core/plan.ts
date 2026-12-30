@@ -265,6 +265,39 @@ export const applySlide = (plan: DayPlan, slide: PlanItem[]): DayPlan => ({
   }),
 });
 
+// D80 (Q107, F92): what a swap can lift or land on. Prayers, started or done items, "before you started" ones,
+// unscheduled ones and anything on a closed day stay put; the Highlight and around-a-prayer tasks can swap.
+export const swappable = (i: PlanItem, ctx: PlanContext) => !ctx.final && !isPrayerItem(i) && untouched(i) && !i.before && !i.unscheduled && !!i.plannedStart && !!i.plannedEnd;
+export const SWAP_LOCKED = "That task can't be swapped.";
+// The first of `ids` whose time now overlaps something, with the usual choice for it [D79, F94].
+export type SwapClash = { item: PlanItem; clash: Clash };
+export function swapClash(plan: DayPlan, ids: string[]): SwapClash | undefined {
+  for (const id of ids) {
+    const item = plan.items.find((i) => i.id === id)!;
+    const clash = resolveClash(plan, item);
+    if (clash) return { item, clash };
+  }
+  return undefined;
+}
+
+// D80 (Q106, Q108, F93): two tasks exchange start times, each keeping its own length. Both become plain times for
+// that day: no longer around a prayer, and hand-edited so a template sync leaves them. The template is untouched.
+export function swapItems(plan: DayPlan, aId: string, bId: string, ctx: PlanContext): { plan: DayPlan; clash?: SwapClash } | string {
+  const [a, b] = [aId, bId].map((id) => plan.items.find((i) => i.id === id));
+  if (!a || !b || a === b || !swappable(a, ctx) || !swappable(b, ctx)) return SWAP_LOCKED;
+  const to = (i: PlanItem, start: Date): PlanItem => ({ ...i, plannedStart: start, plannedEnd: new Date(+start + +i.plannedEnd! - +i.plannedStart!), timing: undefined, editedByHand: true });
+  const swapped: Record<string, PlanItem> = { [a.id]: to(a, b.plannedStart!), [b.id]: to(b, a.plannedStart!) };
+  const next = { ...plan, items: plan.items.map((i) => swapped[i.id] ?? i) };
+  return { plan: next, clash: swapClash(next, [aId, bId]) };
+}
+
+// Undo (F93): every item the swap changed (the two, and any it slid) goes back exactly; anything else since stays.
+export function undoSwap(current: DayPlan, before: DayPlan, after: DayPlan): DayPlan {
+  const was = new Map(before.items.map((i) => [i.id, i]));
+  const changed = new Set(after.items.filter((i) => was.get(i.id) !== i).map((i) => i.id));
+  return { ...current, items: current.items.map((i) => (changed.has(i.id) && was.has(i.id) ? was.get(i.id)! : i)) };
+}
+
 // One-off changes to today's or tomorrow's plan; the template is not touched [D25, D58].
 // A task added after its start has passed is not counted, like day one's earlier tasks [D56].
 export function addTask(
