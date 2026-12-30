@@ -5,7 +5,7 @@ import { ActionSheetIOS, Text, TextInput, View } from 'react-native';
 import { applyEvent } from '../core/actions';
 import { addDays, formatMin, weekday, type PlanDate } from '../core/calendar';
 import { liveActivities, saveOneOff, startAt } from '../core/library';
-import { addTask, applySlide, addEveryWeek, addOneOff, asksEveryWeek, editTask, everyWeek, HIGHLIGHT_TIME_ERROR, highlightStart, highlightTimeError, newItem, plannedOf, moveInto, removeTask, resolveClash, setHighlight, templateCopyFor, type Clash, type DayPlan, type PlanContext, type PlanItem, type Slot } from '../core/plan';
+import { addTask, applySlide, addEveryWeek, addOneOff, asksEveryWeek, editTask, everyWeek, HIGHLIGHT_TIME_ERROR, highlightStart, highlightTimeError, newItem, plannedOf, moveInto, removeTask, resolveClash, setHighlight, swapClash, templateCopyFor, type Clash, type DayPlan, type PlanContext, type PlanItem, type Slot } from '../core/plan';
 import { aroundText, isBefore, type AroundPrayer, type Prayer } from '../core/prayer';
 import { BUILTIN_SOUNDS } from '../core/sounds';
 import { repo } from './db';
@@ -329,8 +329,9 @@ export function AroundRow({ value, onChange }: { value: Around; onChange: (v: Ar
 }
 
 // F72, F73: shown under the summary line as soon as the picked time overlaps; its buttons replace Save [D79].
-// A task: Slide (when it can), Pick another time, Keep both. A prayer is fixed: after it ends, before the adhan, or pick.
-export function ClashNote({ plan, candidate, clash, suggest, onSave, onMove }: { plan: DayPlan; candidate: PlanItem; clash: Clash; suggest: string; onSave: (at?: Slot, slide?: PlanItem[]) => void; onMove: (start: string) => void }) {
+// A task: Slide (when it can), Pick another time, Keep both (not for a swap, `keep` false: F94). A prayer is fixed:
+// after it ends, before the adhan, or pick.
+export function ClashNote({ plan, candidate, clash, suggest, onSave, onMove, keep = true }: { plan: DayPlan; candidate: PlanItem; clash: Clash; suggest: string; onSave: (at?: Slot, slide?: PlanItem[]) => void; onMove: (start: string) => void; keep?: boolean }) {
   const [picking, setPicking] = useState(false);
   const w = clash.with;
   const length = +candidate.plannedEnd! - +candidate.plannedStart!;
@@ -347,8 +348,8 @@ export function ClashNote({ plan, candidate, clash, suggest, onSave, onMove }: {
   };
   const actions = clash.prayer
     ? [{ label: `After ${w.title}, ${span(after)}`, onPress: () => place(after) }, { label: `Before the adhan, ${span(before)}`, onPress: () => place(before) }, pick]
-    : [...(slide ? [slide] : []), pick, { label: 'Keep both', onPress: () => onSave() }];
-  const kinds = actions.length === 3 ? (['primary', 'secondary', 'text'] as const) : (['secondary', 'text'] as const);
+    : [...(slide ? [slide] : []), pick, ...(keep ? [{ label: 'Keep both', onPress: () => onSave() }] : [])];
+  const kinds = actions.length === 3 ? (['primary', 'secondary', 'text'] as const) : keep ? (['secondary', 'text'] as const) : (['primary', 'text'] as const);
   return (
     <View style={{ gap: 8 }}>
       <View style={{ flexDirection: 'row', gap: 8, borderWidth: 1, borderColor: C.orange, backgroundColor: '#3a2410', borderRadius: R.button, padding: 12 }}>
@@ -373,6 +374,41 @@ export function ClashNote({ plan, candidate, clash, suggest, onSave, onMove }: {
         />
       )}
     </View>
+  );
+}
+
+// F94 SH-1i (D80, D79): a swap whose new times overlap. The usual choice for the first swapped task that clashes:
+// Slide or Pick another time (a prayer: after it, before the adhan, or another time). Nothing is saved until no
+// clash is left; Cancel leaves both tasks as they were.
+export function SwapSheet({ day, ids, pending, onDone, close }: { day: Day; ids: string[]; pending: DayPlan; onDone: (p: DayPlan) => void; close: () => void }) {
+  const [p, setP] = useState(pending);
+  const [error, setError] = useState('');
+  const ctx = contextOf(day.date);
+  const c = swapClash(p, ids);
+  const [a, b] = ids.map((id) => p.items.find((i) => i.id === id)!);
+  const minutes = (i: PlanItem) => Math.round((+i.plannedEnd! - +i.plannedStart!) / MIN);
+  const next = (np: DayPlan | string) => {
+    if (typeof np === 'string') return setError(np);
+    setError('');
+    if (swapClash(np, ids)) setP(np);
+    else onDone(np);
+  };
+  if (!c) return null;
+  return (
+    <Sheet title={`Swap ${a.title} and ${b.title}`} onCancel={close}>
+      <Text style={[s.body, { color: C.muted }]}>{`${a.title} is ${formatMin(minutes(a))}, ${b.title} ${formatMin(minutes(b))}.`}</Text>
+      <ClashNote
+        key={`${c.item.id}${+c.item.plannedStart!}`}
+        plan={p}
+        candidate={c.item}
+        clash={c.clash}
+        keep={false}
+        suggest={nextFree(p, day.date, day.today, c.item.id)}
+        onSave={(at, slide = []) => next(at ? editTask(applySlide(p, slide), ctx, c.item.id, { slot: at }) : applySlide(p, slide))}
+        onMove={(v) => next(editTask(p, ctx, c.item.id, { slot: slotOf(day.date, v, addMin(v, minutes(c.item))) }))}
+      />
+      <ErrorText>{error}</ErrorText>
+    </Sheet>
   );
 }
 
